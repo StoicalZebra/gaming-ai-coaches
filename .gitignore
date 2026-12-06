@@ -1,6 +1,7 @@
 # Local secrets & runtime data
 .env
 **/.env
+**/.session_state.json
 **/data/
 **/uploads/
 

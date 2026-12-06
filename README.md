@@ -4,12 +4,12 @@ Two zero-dependency local AI gaming tools powered by **Gemini 4** (`gemini-4-hyd
 
 ---
 
-## 1. [WoW AI Co-Pilot](./wow-copilot)
-Real-time on-demand voice-to-visual assistant for **World of Warcraft** (macOS & Windows).
+## 1. [WoW AI Coach](./wow-copilot)
+Real-time on-demand voice-to-visual + **two-way Discord Bot** assistant for **World of Warcraft** (macOS & Windows).
 
-- **How it works:** Hold a global keyboard hotkey (**Right Option / Right Alt**) or game controller combo (**`Y + B`** / **`LB + RB`**) while playing → silently captures just your World of Warcraft window → sends your voice clip + screenshot to **Gemini 4** with **Google Search grounding** → draws glowing numbered callout boxes on your screenshot → auto-posts a clean Discord card to your **Brothers** or **Solo** channel.
-- **Zero idle token burn:** Only calls Gemini when you hold Push-to-Talk.
-- **Follow-up memory:** Persists `previous_interaction_id` across restarts so you can ask follow-up questions naturally via your headset.
+- **How it works:** Hold a global keyboard hotkey (**Right Option / Right Alt**) or game controller combo (**`Y + B`** / **`LB + RB`**) while playing → silently captures just your World of Warcraft window → sends your voice clip + screenshot to **Gemini 4** with **Google Search grounding** → draws glowing numbered callout boxes on your screenshot → auto-posts a clean Discord card to your **3 Bros / Brothers** or **Solo** channel.
+- **Two-Way Discord Bot (`bridge/discord_bot.py`):** Zero-dependency Discord Gateway v10 bot sharing the **exact same conversation memory (`previous_interaction_id`)** between your Mac and phone — reply from Discord mobile with text, **Discord voice messages (`.ogg`)**, or pasted screenshots! Always responds in DMs & Solo channel; responds only on `@mention` or reply-to-card in your Brothers channel. Type `!new` in Discord to reset memory, or mention `"look at my screen"` / `!snap` to silently snap your live WoW window.
+- **Zero idle token burn:** Only calls Gemini when you hold Push-to-Talk or send a message in Discord.
 - **Cross-platform:** Native macOS Swift helpers ([InputBridge.swift](./wow-copilot/bridge/InputBridge.swift), [FindWindow.swift](./wow-copilot/bridge/FindWindow.swift)) + zero-install Windows helpers ([windows_bridge.py](./wow-copilot/bridge/windows_bridge.py), [windows_capture.ps1](./wow-copilot/bridge/windows_capture.ps1)).
 - **Quick start:**
   - macOS: `./wow-copilot/start.sh` (runs on `http://127.0.0.1:8765`)

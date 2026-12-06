@@ -30,9 +30,13 @@ import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+sys.path.insert(0, str(Path(__file__).resolve().parent / "bridge"))
+from discord_bot import DiscordBotManager
+
 ROOT_DIR = Path(__file__).resolve().parent
 PUBLIC_DIR = ROOT_DIR / "public"
 ENV_PATH = ROOT_DIR / ".env"
+SESSION_STATE_PATH = ROOT_DIR / ".session_state.json"
 BRIDGE_BIN = ROOT_DIR / "bridge" / "input-bridge"
 FIND_WINDOW_BIN = ROOT_DIR / "bridge" / "find-window"
 WIN_BRIDGE_SCRIPT = ROOT_DIR / "bridge" / "windows_bridge.py"
@@ -41,7 +45,7 @@ WIN_CAPTURE_PS1 = ROOT_DIR / "bridge" / "windows_capture.ps1"
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 INTERACTIONS_URL = "https://generativelanguage.googleapis.com/v1/interactions"
 
-WOW_CO_PILOT_SYSTEM_BASE = """You are an expert, friendly World of Warcraft co-pilot helping a player and their brothers while they play.
+WOW_CO_PILOT_SYSTEM_BASE = """You are an expert, friendly World of Warcraft AI Coach helping a player and their brothers while they play.
 - Always respond in English unless the player explicitly asks for another language.
 - Carefully listen to the player's voice question (or read their typed question) AND closely inspect their game screenshot (minimap dots/icons, zone map, quest tracker, buffs/debuffs, tooltips, chat, action bars, NPCs, directions).
 - Use Google Search whenever helpful to verify WoW routes, NPC locations, minimap icon meanings, quest steps, dungeon/raid mechanics, or patch info.
@@ -83,8 +87,11 @@ def load_env_file() -> Dict[str, str]:
         "GEMINI_API_KEY",
         "DISCORD_WEBHOOK_URL",
         "DISCORD_WEBHOOK_SOLO",
+        "DISCORD_BOT_TOKEN",
         "DISCORD_LABEL_1",
         "DISCORD_LABEL_2",
+        "DEFAULT_MODEL",
+        "DEFAULT_THINKING",
         "PLAYER_NAME",
         "PORT",
     ):
@@ -118,8 +125,11 @@ def save_env_values(updates: Dict[str, str]) -> Dict[str, str]:
         f"GEMINI_API_KEY={existing.get('GEMINI_API_KEY', '')}",
         f"DISCORD_WEBHOOK_URL={existing.get('DISCORD_WEBHOOK_URL', '')}",
         f"DISCORD_WEBHOOK_SOLO={existing.get('DISCORD_WEBHOOK_SOLO', '')}",
+        f"DISCORD_BOT_TOKEN={existing.get('DISCORD_BOT_TOKEN', '')}",
         f"DISCORD_LABEL_1={existing.get('DISCORD_LABEL_1', 'Brothers')}",
         f"DISCORD_LABEL_2={existing.get('DISCORD_LABEL_2', 'Solo')}",
+        f"DEFAULT_MODEL={existing.get('DEFAULT_MODEL', 'gemini-4-hydrogen')}",
+        f"DEFAULT_THINKING={existing.get('DEFAULT_THINKING', 'medium')}",
         f"PLAYER_NAME={existing.get('PLAYER_NAME', '')}",
         f"PORT={existing.get('PORT', '8765')}",
         "",
@@ -130,6 +140,35 @@ def save_env_values(updates: Dict[str, str]) -> Dict[str, str]:
     except OSError:
         pass
     return load_env_file()
+
+
+def get_shared_interaction_id() -> Optional[str]:
+    if not SESSION_STATE_PATH.exists():
+        return None
+    try:
+        data = json.loads(SESSION_STATE_PATH.read_text(encoding="utf-8"))
+        val = data.get("previousInteractionId")
+        return str(val) if val else None
+    except Exception:
+        return None
+
+
+def set_shared_interaction_id(iid: Optional[str]) -> None:
+    try:
+        SESSION_STATE_PATH.write_text(
+            json.dumps({"previousInteractionId": iid}),
+            encoding="utf-8",
+        )
+    except OSError:
+        pass
+
+
+def capture_wow_only_if_open_sync() -> Optional[str]:
+    """Captures ONLY the World of Warcraft window if open; returns None otherwise (never leaks desktop)."""
+    res = capture_screen_sync(display=1, max_dim=1600, mode="wow")
+    if res.get("ok") and not res.get("fallback"):
+        return res.get("imageBase64")
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -488,7 +527,7 @@ def ask_gemini_sync(
 def post_to_discord_sync(
     webhook_url: str,
     message: str,
-    title: str = "WoW AI Co-Pilot",
+    title: str = "WoW AI Coach",
     image_b64: Optional[str] = None,
     question: Optional[str] = None,
     player_name: Optional[str] = None,
@@ -516,14 +555,14 @@ def post_to_discord_sync(
     description = "\n\n".join(desc_parts)[:4000]
 
     embed: Dict[str, Any] = {
-        "title": title[:256] if title else "WoW AI Co-Pilot",
+        "title": title[:256] if title else "WoW AI Coach",
         "description": description,
         "color": 0xF5B942,
-        "footer": {"text": "WoW AI Co-Pilot · Gemini 4"},
+        "footer": {"text": "WoW AI Coach · Gemini 4"},
     }
 
     payload: Dict[str, Any] = {
-        "username": "WoW AI Co-Pilot",
+        "username": "WoW AI Coach",
         "embeds": [embed],
     }
 
@@ -763,8 +802,9 @@ def json_response(status: int, payload: Dict[str, Any]) -> bytes:
 
 
 class LocalAppServer:
-    def __init__(self, bridge: InputBridgeManager) -> None:
+    def __init__(self, bridge: InputBridgeManager, bot: Optional[DiscordBotManager] = None) -> None:
         self.bridge = bridge
+        self.bot = bot
 
     async def handle_client(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
@@ -870,6 +910,9 @@ class LocalAppServer:
                     "hasApiKey": bool(env.get("GEMINI_API_KEY")),
                     "playerName": env.get("PLAYER_NAME", ""),
                     "discordConfigured": bool(w1 or w2),
+                    "hasBotToken": bool(env.get("DISCORD_BOT_TOKEN")),
+                    "bot": self.bot.status if self.bot else {"configured": False, "connected": False},
+                    "previousInteractionId": get_shared_interaction_id(),
                     "discordChannels": {
                         "primary": {
                             "label": env.get("DISCORD_LABEL_1") or "Brothers",
@@ -892,12 +935,22 @@ class LocalAppServer:
             except json.JSONDecodeError:
                 return json_response(400, {"ok": False, "error": "Invalid JSON"})
             updates: Dict[str, str] = {}
+            bot_changed = False
             if payload.get("apiKey"):
                 updates["GEMINI_API_KEY"] = str(payload["apiKey"])
             if payload.get("discordWebhookUrl") and str(payload["discordWebhookUrl"]).strip():
                 updates["DISCORD_WEBHOOK_URL"] = str(payload["discordWebhookUrl"])
+                bot_changed = True
             if payload.get("discordWebhookSolo") and str(payload["discordWebhookSolo"]).strip():
                 updates["DISCORD_WEBHOOK_SOLO"] = str(payload["discordWebhookSolo"])
+                bot_changed = True
+            if payload.get("discordBotToken") and str(payload["discordBotToken"]).strip():
+                updates["DISCORD_BOT_TOKEN"] = str(payload["discordBotToken"])
+                bot_changed = True
+            if payload.get("model"):
+                updates["DEFAULT_MODEL"] = str(payload["model"])
+            if payload.get("thinkingLevel"):
+                updates["DEFAULT_THINKING"] = str(payload["thinkingLevel"])
             if "discordLabel1" in payload and str(payload["discordLabel1"] or "").strip():
                 updates["DISCORD_LABEL_1"] = str(payload["discordLabel1"])
             if "discordLabel2" in payload and str(payload["discordLabel2"] or "").strip():
@@ -905,6 +958,8 @@ class LocalAppServer:
             if "playerName" in payload:
                 updates["PLAYER_NAME"] = str(payload["playerName"] or "")
             env = save_env_values(updates)
+            if bot_changed and self.bot:
+                asyncio.create_task(self.bot.restart())
             w1 = env.get("DISCORD_WEBHOOK_URL", "")
             w2 = env.get("DISCORD_WEBHOOK_SOLO", "")
             return json_response(
@@ -914,6 +969,8 @@ class LocalAppServer:
                     "hasApiKey": bool(env.get("GEMINI_API_KEY")),
                     "playerName": env.get("PLAYER_NAME", ""),
                     "discordConfigured": bool(w1 or w2),
+                    "hasBotToken": bool(env.get("DISCORD_BOT_TOKEN")),
+                    "bot": self.bot.status if self.bot else {"configured": False, "connected": False},
                     "discordChannels": {
                         "primary": {
                             "label": env.get("DISCORD_LABEL_1") or "Brothers",
@@ -928,6 +985,10 @@ class LocalAppServer:
                     },
                 },
             )
+
+        if path == "/api/session/reset" and method == "POST":
+            set_shared_interaction_id(None)
+            return json_response(200, {"ok": True})
 
         if path == "/api/capture" and method == "POST":
             try:
@@ -955,7 +1016,7 @@ class LocalAppServer:
             image_b64 = payload.get("imageBase64")
             enable_search = bool(payload.get("enableSearch", True))
             thinking_level = str(payload.get("thinkingLevel") or "low")
-            prev_id = payload.get("previousInteractionId")
+            prev_id = payload.get("previousInteractionId") or get_shared_interaction_id()
 
             # Optional native capture right inside /api/ask if client didn't attach one
             if not image_b64 and payload.get("captureNativeDisplay"):
@@ -981,8 +1042,11 @@ class LocalAppServer:
                 thinking_level,
                 prev_id,
             )
-            if result.get("ok") and image_b64:
-                result["capturedImageBase64"] = image_b64
+            if result.get("ok"):
+                if result.get("interactionId"):
+                    set_shared_interaction_id(result["interactionId"])
+                if image_b64:
+                    result["capturedImageBase64"] = image_b64
             return json_response(200 if result.get("ok") else 400, result)
 
         if path == "/api/discord/post" and method == "POST":
@@ -1044,11 +1108,22 @@ async def main() -> None:
     bridge = InputBridgeManager()
     await bridge.start()
 
-    app = LocalAppServer(bridge)
+    bot = DiscordBotManager(
+        load_env_fn=load_env_file,
+        ask_gemini_fn=ask_gemini_sync,
+        capture_wow_only_fn=capture_wow_only_if_open_sync,
+        get_session_id_fn=get_shared_interaction_id,
+        set_session_id_fn=set_shared_interaction_id,
+        on_bot_exchange_fn=bridge.broadcast,
+    )
+    bot.start()
+
+    app = LocalAppServer(bridge, bot)
     server = await asyncio.start_server(app.handle_client, "127.0.0.1", port)
 
     print(f"\n  WoW AI Co-Pilot (Gemini 4 + Discord) running at: http://127.0.0.1:{port}")
     print(f"  Native input bridge: {'active' if bridge.last_status['running'] else bridge.last_status['message']}")
+    print(f"  Discord 2-Way Bot:   {'connecting…' if env.get('DISCORD_BOT_TOKEN') else 'not configured (add Bot Token in Settings)'}")
     print("  Press Ctrl+C to stop.\n", flush=True)
 
     stop_event = asyncio.Event()
@@ -1064,6 +1139,7 @@ async def main() -> None:
     finally:
         server.close()
         await server.wait_closed()
+        await bot.stop()
         await bridge.stop()
 
 

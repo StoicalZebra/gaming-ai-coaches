@@ -15,6 +15,7 @@ const CALLOUT_COLORS = ['#f5b942', '#38bdf8', '#34d399', '#fb7185', '#c084fc'];
 const el = {
   pillApi: document.getElementById('pill-api'),
   pillDiscord: document.getElementById('pill-discord'),
+  pillBot: document.getElementById('pill-bot'),
   pillBridge: document.getElementById('pill-bridge'),
   pillGamepad: document.getElementById('pill-gamepad'),
   banner: document.getElementById('accessibility-banner'),
@@ -33,6 +34,7 @@ const el = {
   inpDiscordSolo: document.getElementById('inp-discord-solo'),
   inpDiscordLabel1: document.getElementById('inp-discord-label1'),
   inpDiscordLabel2: document.getElementById('inp-discord-label2'),
+  inpBotToken: document.getElementById('inp-bot-token'),
   inpSystem: document.getElementById('inp-system'),
   btnArmMic: document.getElementById('btn-arm-mic'),
   btnTestCapture: document.getElementById('btn-test-capture'),
@@ -662,7 +664,7 @@ async function submitToGemini({ text = '', audioBase64 = null, audioMime = 'audi
       el.chkIncludeShot.checked && data.includeScreenshot !== false ? annotatedImage : null;
 
     const card = renderAnswerCard({
-      title: data.title || 'WoW AI Co-Pilot',
+      title: data.title || 'WoW AI Coach',
       question: questionText,
       answer: data.answer || '',
       annotatedImage,
@@ -676,7 +678,7 @@ async function submitToGemini({ text = '', audioBase64 = null, audioMime = 'audi
       const statusEl = card.querySelector('.discord-status');
       statusEl.textContent = `Posting to ${targetName}…`;
       const postRes = await postCardToDiscord({
-        title: data.title || 'WoW AI Co-Pilot',
+        title: data.title || 'WoW AI Coach',
         question: questionText,
         message: data.answer || '',
         imageBase64: attachImage,
@@ -887,6 +889,19 @@ function connectBridgeWs() {
       startPushToTalk(msg.source || 'bridge');
     } else if (msg.type === 'ptt_up') {
       endPushToTalk(false);
+    } else if (msg.type === 'discord_bot_reply') {
+      if (msg.interactionId) {
+        state.previousInteractionId = msg.interactionId;
+        localStorage.setItem('wow_prev_interaction_id', msg.interactionId);
+      }
+      renderAnswerCard({
+        title: `${msg.title || 'Discord Follow-up'} (via Discord)`,
+        question: msg.question ? `${msg.author}: ${msg.question}` : '',
+        answer: msg.answer || '',
+        annotatedImage: null,
+        sources: msg.sources || [],
+        model: msg.model || state.model,
+      });
     }
   };
 
@@ -912,6 +927,18 @@ function sendBridgeConfig() {
 // Config Load / Save
 // ---------------------------------------------------------------------------
 
+function syncBotUi(bot) {
+  if (!bot || !bot.configured) {
+    setPill(el.pillBot, '2-Way Bot: Off', 'muted');
+  } else if (bot.connected) {
+    setPill(el.pillBot, `2-Way Bot: @${bot.username || 'Online'}`, 'ok');
+  } else if (bot.error) {
+    setPill(el.pillBot, '2-Way Bot: Error', 'err');
+  } else {
+    setPill(el.pillBot, '2-Way Bot: Connecting…', 'warn');
+  }
+}
+
 async function loadServerConfig() {
   try {
     const res = await fetch('/api/config');
@@ -922,6 +949,10 @@ async function loadServerConfig() {
     if (data.discordChannels) {
       state.discordChannels = data.discordChannels;
     }
+    if (data.previousInteractionId && !state.previousInteractionId) {
+      state.previousInteractionId = data.previousInteractionId;
+      localStorage.setItem('wow_prev_interaction_id', data.previousInteractionId);
+    }
 
     setPill(
       el.pillApi,
@@ -929,9 +960,13 @@ async function loadServerConfig() {
       state.hasApiKey ? 'ok' : 'warn'
     );
     syncDiscordUi();
+    syncBotUi(data.bot);
 
     if (state.hasApiKey) {
       el.inpApiKey.placeholder = 'Saved locally in .env (leave blank to keep)';
+    }
+    if (data.hasBotToken) {
+      el.inpBotToken.placeholder = 'Saved locally in .env (leave blank to keep)';
     }
     if (state.discordChannels.primary?.masked) {
       el.inpDiscord.placeholder = `Saved (${state.discordChannels.primary.masked})`;
@@ -953,6 +988,7 @@ function openSettings() {
   el.chkSearch.checked = state.enableSearch;
   el.inpDiscord.value = '';
   el.inpDiscordSolo.value = '';
+  el.inpBotToken.value = '';
   el.inpDiscordLabel1.value = state.discordChannels.primary?.label || 'Brothers';
   el.inpDiscordLabel2.value = state.discordChannels.solo?.label || 'Solo';
   el.inpSystem.value = state.systemExtra;
@@ -977,12 +1013,15 @@ async function saveSettings() {
 
   const payload = {
     playerName: state.playerName,
+    model: state.model,
+    thinkingLevel: state.thinkingLevel,
     discordLabel1: el.inpDiscordLabel1.value.trim() || 'Brothers',
     discordLabel2: el.inpDiscordLabel2.value.trim() || 'Solo',
   };
   if (el.inpApiKey.value.trim()) payload.apiKey = el.inpApiKey.value.trim();
   if (el.inpDiscord.value.trim()) payload.discordWebhookUrl = el.inpDiscord.value.trim();
   if (el.inpDiscordSolo.value.trim()) payload.discordWebhookSolo = el.inpDiscordSolo.value.trim();
+  if (el.inpBotToken.value.trim()) payload.discordBotToken = el.inpBotToken.value.trim();
 
   try {
     const res = await fetch('/api/config', {
@@ -1002,6 +1041,12 @@ async function saveSettings() {
       state.hasApiKey ? 'ok' : 'warn'
     );
     syncDiscordUi();
+    syncBotUi(data.bot);
+    if (data.hasBotToken) {
+      el.inpBotToken.placeholder = 'Saved locally in .env (leave blank to keep)';
+      // Re-check bot connection status a couple seconds after hot-start
+      setTimeout(loadServerConfig, 2500);
+    }
     if (state.discordChannels.primary?.masked) {
       el.inpDiscord.placeholder = `Saved (${state.discordChannels.primary.masked})`;
     }
@@ -1137,7 +1182,8 @@ el.btnDismissBanner.addEventListener('click', () => el.banner.classList.add('hid
 el.btnNewChat.addEventListener('click', () => {
   state.previousInteractionId = null;
   localStorage.removeItem('wow_prev_interaction_id');
-  addSystemMessage('Started a fresh Gemini 4 conversation session.');
+  fetch('/api/session/reset', { method: 'POST' }).catch(() => {});
+  addSystemMessage('Started a fresh Gemini 4 conversation session (cleared Mac + Discord memory).');
 });
 
 el.btnClearLog.addEventListener('click', () => {

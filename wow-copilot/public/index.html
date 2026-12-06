@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>WoW AI Co-Pilot — Gemini 4 + Discord</title>
+  <title>WoW AI Coach — Gemini 4 + Discord</title>
   <link rel="stylesheet" href="/style.css" />
 </head>
 <body>
@@ -12,7 +12,7 @@
       <div class="brand">
         <div class="brand-emblem" aria-hidden="true">⚔️</div>
         <div>
-          <h1>WoW AI Co-Pilot</h1>
+          <h1>WoW AI Coach</h1>
           <p class="subtitle">Voice PTT + game screen vision → Gemini 4 → visual cards in Discord</p>
         </div>
       </div>
@@ -20,6 +20,7 @@
       <div class="status-bar">
         <span id="pill-api" class="pill pill-muted"><span class="dot"></span>Gemini 4: Checking…</span>
         <span id="pill-discord" class="pill pill-muted"><span class="dot"></span>Discord: Off</span>
+        <span id="pill-bot" class="pill pill-muted"><span class="dot"></span>2-Way Bot: Off</span>
         <span id="pill-bridge" class="pill pill-muted"><span class="dot"></span>Bridge: Connecting…</span>
         <span id="pill-gamepad" class="pill pill-muted"><span class="dot"></span>Controller: None</span>
         <button id="btn-settings" class="btn btn-ghost" type="button">Settings</button>
@@ -245,6 +246,12 @@
             <input id="inp-discord-solo" type="password" placeholder="https://discord.com/api/webhooks/..." autocomplete="off" />
             <small>Discord doesn't allow webhooks in DMs — create a free 1-person server (click <strong>+</strong> in Discord) for private solo notes!</small>
           </div>
+        </div>
+
+        <div class="field">
+          <label for="inp-bot-token">Discord Bot Token (optional — enables 2-way phone chat &amp; voice messages)</label>
+          <input id="inp-bot-token" type="password" placeholder="Paste Bot Token from Discord Developer Portal" autocomplete="off" />
+          <small>Replies to every message/voice note in DMs &amp; your Solo channel, and on @mention or reply in Brothers. Type <code>!new</code> in Discord to reset memory.</small>
         </div>
 
         <div class="field">
