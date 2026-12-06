@@ -1,0 +1,19 @@
+# Local secrets & runtime data
+.env
+**/.env
+**/data/
+**/uploads/
+
+# Compiled binaries, desktop app bundles, and shareable archives
+**/bridge/input-bridge
+**/bridge/find-window
+**/*.app/
+**/*.zip
+**/launch.command
+
+# OS & Python cache
+__pycache__/
+**/__pycache__/
+*.pyc
+.DS_Store
+**/.DS_Store

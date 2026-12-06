@@ -1,0 +1,8 @@
+.env
+__pycache__/
+*.pyc
+bridge/input-bridge
+bridge/find-window
+wow-copilot-share.zip
+WoW AI Co-Pilot.app
+.DS_Store

@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WoW AI Co-Pilot — Gemini 4 + Discord</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-emblem" aria-hidden="true">⚔️</div>
+        <div>
+          <h1>WoW AI Co-Pilot</h1>
+          <p class="subtitle">Voice PTT + game screen vision → Gemini 4 → visual cards in Discord</p>
+        </div>
+      </div>
+
+      <div class="status-bar">
+        <span id="pill-api" class="pill pill-muted"><span class="dot"></span>Gemini 4: Checking…</span>
+        <span id="pill-discord" class="pill pill-muted"><span class="dot"></span>Discord: Off</span>
+        <span id="pill-bridge" class="pill pill-muted"><span class="dot"></span>Bridge: Connecting…</span>
+        <span id="pill-gamepad" class="pill pill-muted"><span class="dot"></span>Controller: None</span>
+        <button id="btn-settings" class="btn btn-ghost" type="button">Settings</button>
+      </div>
+    </header>
+
+    <div id="accessibility-banner" class="banner hidden">
+      <div>
+        <strong>macOS Global Hotkey Permission Needed:</strong>
+        Enable your Terminal app in <em>System Settings → Privacy &amp; Security → Accessibility</em>, then restart <code>WoW AI Co-Pilot</code>.
+        Game controllers and the on-screen button still work right away!
+      </div>
+      <button id="btn-dismiss-banner" class="btn btn-ghost btn-sm" type="button">Dismiss</button>
+    </div>
+
+    <main class="grid">
+      <!-- Left Column: Visual Stage & Controls -->
+      <section class="panel stage-panel">
+        <div class="panel-head">
+          <h2>Screen Snapshot &amp; Callouts</h2>
+          <div class="inline-actions">
+            <button id="btn-arm-mic" class="btn btn-primary" type="button">Enable Mic</button>
+            <button id="btn-test-capture" class="btn btn-secondary" type="button">Test Capture</button>
+            <button id="btn-share-browser" class="btn btn-ghost hidden" type="button">Pick Browser Window</button>
+          </div>
+        </div>
+
+        <div class="preview-wrap">
+          <img id="annotated-preview" class="preview-img hidden" alt="Annotated game screen" />
+          <video id="screen-video" autoplay playsinline muted></video>
+          <div id="preview-placeholder" class="preview-placeholder">
+            <div class="placeholder-icon">🗺️</div>
+            <p><strong>1.</strong> Click <strong>Enable Mic</strong> once so push-to-talk can hear you.</p>
+            <p><strong>2.</strong> Hold your hotkey (<strong>Right Option / Right Alt</strong>) or controller combo (<strong>Y + B</strong> or <strong>L1+R1</strong>) while playing WoW and ask anything.</p>
+            <p><strong>3.</strong> The app snaps your WoW window silently, <strong>Gemini 4</strong> circles what matters, and the answer auto-posts to Discord!</p>
+          </div>
+          <div id="ptt-overlay" class="ptt-overlay hidden">
+            <span class="pulse-ring"></span>
+            RECORDING QUESTION — RELEASE TO SEND
+          </div>
+          <div id="thinking-overlay" class="thinking-overlay hidden">
+            ✨ GEMINI 4 ANALYZING…
+          </div>
+        </div>
+
+        <div class="ptt-deck">
+          <button id="btn-ptt" class="ptt-button" type="button">
+            <span class="ptt-label">HOLD TO ASK GEMINI 4</span>
+            <span id="ptt-hint" class="ptt-hint">Click Enable Mic, then hold button, Space, Right Option, or L1+R1</span>
+          </button>
+
+          <div class="meter-row">
+            <div class="meter-wrap" title="Live microphone level">
+              <span class="meter-label">Mic</span>
+              <div class="meter-track"><div id="mic-meter" class="meter-fill"></div></div>
+            </div>
+            <label class="toggle-inline" title="Automatically post Gemini 4's answer + annotated screenshot to Discord">
+              <input id="chk-auto-discord" type="checkbox" checked />
+              <span>Auto-Post to Discord</span>
+            </label>
+            <label class="toggle-inline" title="Include the annotated screenshot in Discord posts">
+              <input id="chk-include-shot" type="checkbox" checked />
+              <span>Attach Screenshot</span>
+            </label>
+            <label class="toggle-inline" title="Play subtle audio chimes on PTT press/release">
+              <input id="chk-chimes" type="checkbox" checked />
+              <span>Chimes</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="quick-controls">
+          <div class="control-group">
+            <label for="sel-discord-channel">Discord Destination</label>
+            <select id="sel-discord-channel">
+              <option value="primary" selected>Brothers</option>
+              <option value="solo">Solo (Private)</option>
+              <option value="off">Off (App Only)</option>
+            </select>
+          </div>
+
+          <div class="control-group">
+            <label for="sel-capture">Screen Capture Source</label>
+            <select id="sel-capture">
+              <option value="mac_wow" selected>Native: WoW Window Only (Auto)</option>
+              <option value="mac_1">Native: Main Display (Full Screen)</option>
+              <option value="mac_2">Native: Display 2 (Full Screen)</option>
+              <option value="browser">Browser Window Picker</option>
+              <option value="none">No Screen (Voice/Text Only)</option>
+            </select>
+          </div>
+
+          <div class="control-group">
+            <label for="sel-mic">Microphone</label>
+            <select id="sel-mic">
+              <option value="">System Default Mic</option>
+            </select>
+          </div>
+
+          <div class="control-group">
+            <label for="sel-hotkey">Global Keyboard PTT</label>
+            <select id="sel-hotkey">
+              <option value="right_option" selected>Right Option / Right Alt</option>
+              <option value="right_command">Right Cmd / Right Ctrl</option>
+              <option value="option_space">Option/Alt + Space</option>
+              <option value="ctrl_space">Control + Space</option>
+              <option value="f13">F13</option>
+              <option value="grave">Backtick / Tilde (`)</option>
+              <option value="none">Disabled</option>
+            </select>
+          </div>
+
+          <div class="control-group">
+            <label for="sel-controller">Controller Combo PTT</label>
+            <select id="sel-controller">
+              <option value="y_b" selected>Y + B (△ + ○)</option>
+              <option value="l1_r1">L1 + R1 / LB + RB</option>
+              <option value="l3_r3">L3 + R3 (Both Stick Clicks)</option>
+              <option value="l1_l3">L1 + L3 / LB + L3</option>
+              <option value="share">Share / View / Options</option>
+              <option value="none">Disabled</option>
+            </select>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right Column: Answer Feed & Text Fallback -->
+      <section class="panel chat-panel">
+        <div class="panel-head">
+          <h2>Answers &amp; Discord Feed</h2>
+          <div class="inline-actions">
+            <button id="btn-new-chat" class="btn btn-ghost btn-sm" type="button" title="Reset Gemini's follow-up memory">New Session</button>
+            <button id="btn-clear-log" class="btn btn-ghost btn-sm" type="button">Clear</button>
+          </div>
+        </div>
+
+        <div id="transcript" class="transcript" aria-live="polite">
+          <div class="msg msg-system">
+            Ready for <strong>Gemini 4</strong>! Click <strong>Enable Mic</strong>, then hold your Push-to-Talk hotkey while playing WoW. Every answer shows up here with visual callouts and auto-posts to Discord.
+          </div>
+        </div>
+
+        <form id="text-form" class="text-form">
+          <input
+            id="text-input"
+            type="text"
+            placeholder="Or type a WoW question (snaps your screen automatically)…"
+            autocomplete="off"
+          />
+          <button id="btn-send-text" class="btn btn-primary" type="submit">Ask</button>
+        </form>
+      </section>
+    </main>
+  </div>
+
+  <!-- Settings Modal -->
+  <div id="settings-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="settings-title">Settings</h2>
+        <button id="btn-close-settings" class="btn btn-ghost btn-sm" type="button">✕</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="field-row">
+          <div class="field">
+            <label for="inp-apikey">Gemini API Key (saved locally to <code>.env</code>)</label>
+            <input id="inp-apikey" type="password" placeholder="AIza..." autocomplete="off" />
+            <small>Stays strictly on your local machine — never sent to the browser.</small>
+          </div>
+          <div class="field">
+            <label for="inp-player">Your Name / Character (shown in Discord)</label>
+            <input id="inp-player" type="text" placeholder="e.g. StoicalZebra" autocomplete="off" />
+            <small>Helps your brothers see who asked each question.</small>
+          </div>
+        </div>
+
+        <div class="field-row">
+          <div class="field">
+            <label for="sel-model">Gemini 4 Model</label>
+            <select id="sel-model">
+              <option value="gemini-4-hydrogen" selected>gemini-4-hydrogen (Fast &amp; Low Cost — Recommended)</option>
+              <option value="gemini-4-neon">gemini-4-neon (Frontier Intelligence)</option>
+              <option value="gemini-4-argon">gemini-4-argon (Fast Reasoning)</option>
+              <option value="gemini-4-carbon">gemini-4-carbon (Max Reasoning)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="sel-thinking">Thinking Level</label>
+            <select id="sel-thinking">
+              <option value="low" selected>Low (Fastest)</option>
+              <option value="medium">Medium</option>
+              <option value="high">High (Deepest)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="field-row">
+          <label class="toggle-inline">
+            <input id="chk-search" type="checkbox" checked />
+            <span>Enable Google Search Grounding (live WoW route/quest/boss lookup)</span>
+          </label>
+        </div>
+
+        <div class="field-row">
+          <div class="field" style="max-width: 150px;">
+            <label for="inp-discord-label1">Channel 1 Name</label>
+            <input id="inp-discord-label1" type="text" placeholder="Brothers" autocomplete="off" />
+          </div>
+          <div class="field">
+            <label for="inp-discord">Channel 1 Webhook URL (e.g. Brothers' Server)</label>
+            <input id="inp-discord" type="password" placeholder="https://discord.com/api/webhooks/..." autocomplete="off" />
+          </div>
+        </div>
+
+        <div class="field-row">
+          <div class="field" style="max-width: 150px;">
+            <label for="inp-discord-label2">Channel 2 Name</label>
+            <input id="inp-discord-label2" type="text" placeholder="Solo" autocomplete="off" />
+          </div>
+          <div class="field">
+            <label for="inp-discord-solo">Channel 2 Webhook URL (e.g. Private Solo Server)</label>
+            <input id="inp-discord-solo" type="password" placeholder="https://discord.com/api/webhooks/..." autocomplete="off" />
+            <small>Discord doesn't allow webhooks in DMs — create a free 1-person server (click <strong>+</strong> in Discord) for private solo notes!</small>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="inp-system">Game Context / Extra Instructions (optional)</label>
+          <textarea
+            id="inp-system"
+            rows="3"
+            placeholder="e.g. We play World of Warcraft Classic (Alliance). Keep directions super short with compass turns and coordinates."
+          ></textarea>
+        </div>
+      </div>
+
+      <div class="modal-foot">
+        <span id="settings-status" class="muted-note"></span>
+        <button id="btn-save-settings" class="btn btn-primary" type="button">Save Settings</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Offscreen canvases for screen capture and callout drawing -->
+  <canvas id="capture-canvas" class="hidden"></canvas>
+  <canvas id="annotate-canvas" class="hidden"></canvas>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

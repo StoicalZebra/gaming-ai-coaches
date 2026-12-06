@@ -1,0 +1,7 @@
+.env
+data/
+uploads/
+__pycache__/
+*.pyc
+Marathon Coach.app
+.DS_Store
