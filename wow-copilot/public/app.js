@@ -201,29 +201,80 @@ function updatePttHint() {
   }
 }
 
+function makeTraceId() {
+  const bytes = new Uint8Array(4);
+  if (window.crypto?.getRandomValues) {
+    window.crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < 4; i++) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function roundMs(ms) {
+  return Math.round(Math.max(0, Number(ms) || 0) * 10) / 10;
+}
+
+function formatDurationCompact(ms) {
+  if (!Number.isFinite(ms)) return '';
+  return ms >= 1000 ? `${(ms / 1000).toFixed(2)}s` : `${Math.round(ms)}ms`;
+}
+
+function formatTimingSummary(timings) {
+  if (!timings || !Number.isFinite(timings.total_e2e_ms)) return '';
+  const bits = [`${formatDurationCompact(timings.total_e2e_ms)} total`];
+  if (Number.isFinite(timings.gemini_api_ms)) {
+    bits.push(`Gemini ${formatDurationCompact(timings.gemini_api_ms)}`);
+  }
+  if (Number.isFinite(timings.annotate_ms) && timings.annotate_ms > 0) {
+    bits.push(`Annotate ${formatDurationCompact(timings.annotate_ms)}`);
+  }
+  const disc = timings.discord_post_ms ?? timings.discord_reply_ms;
+  if (Number.isFinite(disc) && disc > 0) {
+    bits.push(`Discord ${formatDurationCompact(disc)}`);
+  }
+  return bits.join(' · ');
+}
+
+function reportLatencyMetrics(payload) {
+  fetch('/api/metrics', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  }).catch(() => {});
+}
+
 // ---------------------------------------------------------------------------
 // Screen Capture (Native macOS screencapture OR Browser Window Picker)
 // ---------------------------------------------------------------------------
 
-async function captureCurrentScreenBase64() {
+async function captureCurrentScreenWithTiming() {
+  const t0 = performance.now();
   if (state.captureSource === 'none') {
-    return null;
+    return { imageBase64: null, bytes: 0, timingsMs: { total_ms: 0 } };
   }
 
   if (state.captureSource === 'browser') {
     if (!state.screenStream || el.screenVideo.readyState < 2) {
-      return null;
+      return { imageBase64: null, bytes: 0, timingsMs: { total_ms: roundMs(performance.now() - t0) } };
     }
     const vw = el.screenVideo.videoWidth;
     const vh = el.screenVideo.videoHeight;
-    if (!vw || !vh) return null;
+    if (!vw || !vh) {
+      return { imageBase64: null, bytes: 0, timingsMs: { total_ms: roundMs(performance.now() - t0) } };
+    }
     const scale = Math.min(1, 1600 / vw);
     const w = Math.round(vw * scale);
     const h = Math.round(vh * scale);
     el.captureCanvas.width = w;
     el.captureCanvas.height = h;
     el.captureCanvas.getContext('2d').drawImage(el.screenVideo, 0, 0, w, h);
-    return el.captureCanvas.toDataURL('image/jpeg', 0.86).split(',')[1];
+    const b64 = el.captureCanvas.toDataURL('image/jpeg', 0.86).split(',')[1];
+    return {
+      imageBase64: b64,
+      bytes: Math.floor((b64.length * 3) / 4),
+      timingsMs: { total_ms: roundMs(performance.now() - t0) },
+    };
   }
 
   // Native macOS silent capture via /api/capture (WoW Window Only or Full Display)
@@ -236,16 +287,26 @@ async function captureCurrentScreenBase64() {
       body: JSON.stringify({ mode, display }),
     });
     const data = await res.json();
+    const totalMs = roundMs(performance.now() - t0);
     if (!data.ok) {
       addSystemMessage(data.error || 'Native macOS screen capture failed.');
-      return null;
+      return { imageBase64: null, bytes: 0, timingsMs: { ...(data.timingsMs || {}), total_ms: totalMs } };
     }
     state.lastCaptureTarget = data.capturedTarget || '';
-    return data.imageBase64;
+    return {
+      imageBase64: data.imageBase64,
+      bytes: Number(data.bytes || 0),
+      timingsMs: { ...(data.timingsMs || {}), total_ms: totalMs },
+    };
   } catch (err) {
     addSystemMessage(`Screen capture error: ${err.message}`);
-    return null;
+    return { imageBase64: null, bytes: 0, timingsMs: { total_ms: roundMs(performance.now() - t0) } };
   }
+}
+
+async function captureCurrentScreenBase64() {
+  const res = await captureCurrentScreenWithTiming();
+  return res.imageBase64;
 }
 
 async function toggleBrowserScreenShare() {
@@ -548,14 +609,15 @@ async function startPushToTalk(source = 'button') {
   el.pttOverlay.classList.remove('hidden');
 
   // Immediately capture the screen at the exact moment user pressed PTT!
-  state.pendingCapturePromise = captureCurrentScreenBase64();
+  state.pendingCapturePromise = captureCurrentScreenWithTiming();
 }
 
 async function endPushToTalk(cancel = false) {
   if (!state.pttActive) return;
   state.pttActive = false;
 
-  const heldMs = performance.now() - state.pttStartedAt;
+  const tRelease = performance.now();
+  const heldMs = tRelease - state.pttStartedAt;
   const chunks = state.pttChunks;
   const peakRms = state.pttPeakRms;
   const capturePromise = state.pendingCapturePromise;
@@ -586,14 +648,45 @@ async function endPushToTalk(cancel = false) {
     return;
   }
 
+  const traceId = makeTraceId();
+  const tEnc = performance.now();
   const wavBuf = encodeWavFromInt16Chunks(chunks, 16000);
   const audioBase64 = arrayBufferToBase64(wavBuf);
-  const rawImageBase64 = capturePromise ? await capturePromise : null;
+  const audioEncodeMs = roundMs(performance.now() - tEnc);
 
-  await submitToGemini({ audioBase64, audioMime: 'audio/wav', rawImageBase64 });
+  const tCapWait = performance.now();
+  const captureRes = capturePromise ? await capturePromise : { imageBase64: null, bytes: 0, timingsMs: {} };
+  const captureWaitMs = roundMs(performance.now() - tCapWait);
+
+  await submitToGemini({
+    source: 'mac_ptt',
+    traceId,
+    startedAt: tRelease,
+    audioEncodeMs,
+    audioBytes: wavBuf.byteLength,
+    captureWaitMs,
+    captureTimings: captureRes?.timingsMs || {},
+    captureBytes: captureRes?.bytes || 0,
+    audioBase64,
+    audioMime: 'audio/wav',
+    rawImageBase64: captureRes?.imageBase64 || null,
+  });
 }
 
-async function submitToGemini({ text = '', audioBase64 = null, audioMime = 'audio/wav', rawImageBase64 = null }) {
+async function submitToGemini({
+  source = 'mac_text',
+  traceId = makeTraceId(),
+  startedAt = performance.now(),
+  audioEncodeMs = 0,
+  audioBytes = 0,
+  captureWaitMs = 0,
+  captureTimings = {},
+  captureBytes = 0,
+  text = '',
+  audioBase64 = null,
+  audioMime = 'audio/wav',
+  rawImageBase64 = null,
+}) {
   if (state.busy) return;
   if (!state.hasApiKey) {
     openSettings();
@@ -612,12 +705,33 @@ async function submitToGemini({ text = '', audioBase64 = null, audioMime = 'audi
     showPreviewImage(rawImageBase64);
   }
 
+  const timings = {};
+  if (audioEncodeMs > 0) timings.audio_encode_ms = audioEncodeMs;
+  if (captureWaitMs > 0) timings.capture_wait_ms = captureWaitMs;
+  if (captureTimings && typeof captureTimings === 'object') {
+    if (Number.isFinite(captureTimings.total_ms) && captureTimings.total_ms > 0) {
+      timings.capture_ms = captureTimings.total_ms;
+    }
+    for (const [k, v] of Object.entries(captureTimings)) {
+      if (k !== 'total_ms' && Number.isFinite(v)) {
+        timings[`capture_${k}`] = v;
+      }
+    }
+  }
+
+  let askData = null;
+  let discordPosted = false;
+  let discordOk = false;
+  let imageAttachedToDiscord = false;
+  let errorKind = '';
+
   try {
     const sendAsk = async (prevId) => {
       const r = await fetch('/api/ask', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          traceId,
           model: state.model,
           thinkingLevel: state.thinkingLevel,
           enableSearch: state.enableSearch,
@@ -632,6 +746,7 @@ async function submitToGemini({ text = '', audioBase64 = null, audioMime = 'audi
       return r.json();
     };
 
+    const tAsk = performance.now();
     let data = await sendAsk(state.previousInteractionId);
     // Auto-recover cleanly if a saved session ID expired or belongs to a different API key
     if (!data.ok && state.previousInteractionId && /interaction|not found|404|403/i.test(data.error || '')) {
@@ -639,8 +754,15 @@ async function submitToGemini({ text = '', audioBase64 = null, audioMime = 'audi
       localStorage.removeItem('wow_prev_interaction_id');
       data = await sendAsk(null);
     }
+    timings.ask_roundtrip_ms = roundMs(performance.now() - tAsk);
+    askData = data;
+    if (data?.timingsMs) {
+      if (Number.isFinite(data.timingsMs.gemini_api_ms)) timings.gemini_api_ms = data.timingsMs.gemini_api_ms;
+      if (Number.isFinite(data.timingsMs.parse_ms)) timings.parse_ms = data.timingsMs.parse_ms;
+    }
 
     if (!data.ok) {
+      errorKind = 'gemini_error';
       addSystemMessage(data.error || 'Gemini request failed.');
       return;
     }
@@ -651,9 +773,12 @@ async function submitToGemini({ text = '', audioBase64 = null, audioMime = 'audi
     }
 
     const baseImage = rawImageBase64 || data.capturedImageBase64 || null;
-    const annotatedImage = baseImage
-      ? await renderAnnotatedScreenshot(baseImage, data.callouts || [])
-      : null;
+    let annotatedImage = null;
+    if (baseImage) {
+      const tAnn = performance.now();
+      annotatedImage = await renderAnnotatedScreenshot(baseImage, data.callouts || []);
+      timings.annotate_ms = roundMs(performance.now() - tAnn);
+    }
 
     if (annotatedImage) {
       showPreviewImage(annotatedImage);
@@ -662,6 +787,7 @@ async function submitToGemini({ text = '', audioBase64 = null, audioMime = 'audi
     const questionText = data.heard || text || '';
     const attachImage =
       el.chkIncludeShot.checked && data.includeScreenshot !== false ? annotatedImage : null;
+    imageAttachedToDiscord = Boolean(attachImage);
 
     const card = renderAnswerCard({
       title: data.title || 'WoW AI Coach',
@@ -670,14 +796,18 @@ async function submitToGemini({ text = '', audioBase64 = null, audioMime = 'audi
       annotatedImage,
       sources: data.sources || [],
       model: data.model || state.model,
+      timingsMs: timings,
     });
 
     // Auto-post straight to selected Discord channel if enabled & configured!
     if (el.chkAutoDiscord.checked && isActiveDiscordReady()) {
+      discordPosted = true;
       const targetName = getActiveDiscordLabel();
       const statusEl = card.querySelector('.discord-status');
       statusEl.textContent = `Posting to ${targetName}…`;
+      const tDisc = performance.now();
       const postRes = await postCardToDiscord({
+        traceId,
         title: data.title || 'WoW AI Coach',
         question: questionText,
         message: data.answer || '',
@@ -685,16 +815,59 @@ async function submitToGemini({ text = '', audioBase64 = null, audioMime = 'audi
         sources: data.sources || [],
         channel: state.discordChannel,
       });
+      timings.discord_roundtrip_ms = roundMs(performance.now() - tDisc);
+      if (postRes?.timingsMs) {
+        if (Number.isFinite(postRes.timingsMs.discord_post_ms)) {
+          timings.discord_post_ms = postRes.timingsMs.discord_post_ms;
+        }
+        if (Number.isFinite(postRes.timingsMs.discord_http_ms)) {
+          timings.discord_http_ms = postRes.timingsMs.discord_http_ms;
+        }
+      }
+      discordOk = Boolean(postRes.ok);
       if (postRes.ok) {
         statusEl.textContent = `✓ Auto-posted to ${targetName}`;
         statusEl.classList.add('badge-discord-ok');
       } else {
+        errorKind = 'discord_error';
         statusEl.textContent = `Discord failed: ${postRes.message}`;
       }
     }
+
+    timings.total_e2e_ms = roundMs(performance.now() - startedAt);
+    const timingEl = card.querySelector('.card-timing');
+    if (timingEl) {
+      timingEl.textContent = formatTimingSummary(timings);
+    }
   } catch (err) {
+    errorKind = 'client_exception';
     addSystemMessage(`Request failed: ${err.message}`);
   } finally {
+    if (!Number.isFinite(timings.total_e2e_ms)) {
+      timings.total_e2e_ms = roundMs(performance.now() - startedAt);
+    }
+    reportLatencyMetrics({
+      trace_id: traceId,
+      source,
+      model: askData?.model || state.model,
+      thinking_level: state.thinkingLevel,
+      search_enabled: state.enableSearch,
+      search_triggered: Boolean(askData?.searchTriggered),
+      search_queries_count: Number(askData?.searchQueriesCount || 0),
+      has_audio: Boolean(audioBase64),
+      audio_bytes: audioBytes || Number(askData?.audioBytes || 0),
+      has_image: Boolean(rawImageBase64),
+      image_bytes: captureBytes || Number(askData?.imageBytes || 0),
+      image_attached_to_discord: imageAttachedToDiscord,
+      callouts_count: Array.isArray(askData?.callouts) ? askData.callouts.length : 0,
+      discord_channel: state.discordChannel,
+      discord_posted: discordPosted,
+      discord_ok: discordOk,
+      ok: Boolean(askData?.ok) && (!discordPosted || discordOk),
+      error_kind: errorKind,
+      usage: askData?.usage || {},
+      timings_ms: timings,
+    });
     state.busy = false;
     el.btnPtt.disabled = false;
     el.btnSendText.disabled = false;
@@ -704,7 +877,7 @@ async function submitToGemini({ text = '', audioBase64 = null, audioMime = 'audi
   }
 }
 
-function renderAnswerCard({ title, question, answer, annotatedImage, sources, model }) {
+function renderAnswerCard({ title, question, answer, annotatedImage, sources, model, timingsMs = null }) {
   const card = document.createElement('article');
   card.className = 'msg card-answer';
 
@@ -761,10 +934,14 @@ function renderAnswerCard({ title, question, answer, annotatedImage, sources, mo
   footer.className = 'card-footer';
   const modelSpan = document.createElement('span');
   modelSpan.textContent = model;
+  const timingSpan = document.createElement('span');
+  timingSpan.className = 'card-timing';
+  timingSpan.textContent = formatTimingSummary(timingsMs);
   const statusSpan = document.createElement('span');
   statusSpan.className = 'discord-status';
   statusSpan.textContent = state.discordConfigured ? '' : 'Discord not configured';
   footer.appendChild(modelSpan);
+  footer.appendChild(timingSpan);
   footer.appendChild(statusSpan);
   card.appendChild(footer);
 
@@ -796,12 +973,13 @@ function renderAnswerCard({ title, question, answer, annotatedImage, sources, mo
   return card;
 }
 
-async function postCardToDiscord({ title, question, message, imageBase64, sources, channel }) {
+async function postCardToDiscord({ traceId = '', title, question, message, imageBase64, sources, channel }) {
   try {
     const res = await fetch('/api/discord/post', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        traceId,
         title,
         question,
         message,
@@ -901,6 +1079,7 @@ function connectBridgeWs() {
         annotatedImage: null,
         sources: msg.sources || [],
         model: msg.model || state.model,
+        timingsMs: msg.timingsMs || null,
       });
     }
   };
@@ -1195,8 +1374,18 @@ el.textForm.addEventListener('submit', async (e) => {
   const q = el.textInput.value.trim();
   if (!q || state.busy) return;
   el.textInput.value = '';
-  const rawImageBase64 = await captureCurrentScreenBase64();
-  await submitToGemini({ text: q, rawImageBase64 });
+  const startedAt = performance.now();
+  const traceId = makeTraceId();
+  const capRes = await captureCurrentScreenWithTiming();
+  await submitToGemini({
+    source: 'mac_text',
+    traceId,
+    startedAt,
+    captureTimings: capRes?.timingsMs || {},
+    captureBytes: capRes?.bytes || 0,
+    text: q,
+    rawImageBase64: capRes?.imageBase64 || null,
+  });
 });
 
 // Boot

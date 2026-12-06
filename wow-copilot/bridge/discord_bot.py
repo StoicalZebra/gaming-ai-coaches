@@ -24,13 +24,14 @@ import re
 import ssl
 import struct
 import sys
+import time
 import urllib.error
 import urllib.request
 import uuid
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 DISCORD_API = "https://discord.com/api/v10"
-DISCORD_USER_AGENT = "DiscordBot (https://github.com/StoicalZebra/gaming-ai-copilots, 2.0)"
+DISCORD_USER_AGENT = "DiscordBot (https://github.com/StoicalZebra/gaming-ai-coaches, 2.0)"
 GATEWAY_HOST = "gateway.discord.gg"
 GATEWAY_PATH = "/?v=10&encoding=json"
 
@@ -309,13 +310,17 @@ class DiscordBotManager:
         get_session_id_fn: Callable[[], Optional[str]],
         set_session_id_fn: Callable[[Optional[str]], None],
         on_bot_exchange_fn: Optional[Callable[[Dict[str, Any]], Any]] = None,
+        record_metrics_fn: Optional[Callable[[Dict[str, Any]], Any]] = None,
+        capture_wow_detailed_fn: Optional[Callable[[], Tuple[Optional[str], Dict[str, float], int]]] = None,
     ) -> None:
         self.load_env = load_env_fn
         self.ask_gemini = ask_gemini_fn
         self.capture_wow_only = capture_wow_only_fn
+        self.capture_wow_detailed = capture_wow_detailed_fn
         self.get_session_id = get_session_id_fn
         self.set_session_id = set_session_id_fn
         self.on_bot_exchange = on_bot_exchange_fn
+        self.record_metrics = record_metrics_fn
 
         self.status: Dict[str, Any] = {
             "configured": False,
@@ -533,12 +538,19 @@ class DiscordBotManager:
         if not should:
             return
 
+        t_start = time.perf_counter()
+        trace_id = uuid.uuid4().hex[:8]
+        timings: Dict[str, float] = {}
+
         env = self.load_env()
         bot_token = env.get("DISCORD_BOT_TOKEN", "").strip()
         api_key = env.get("GEMINI_API_KEY", "").strip()
         channel_id = str(msg.get("channel_id") or "")
         msg_id = str(msg.get("id") or "")
         author_name = (msg.get("author") or {}).get("global_name") or (msg.get("author") or {}).get("username") or "Player"
+        is_solo = bool(self.status.get("soloChannelId")) and channel_id == self.status["soloChannelId"]
+        is_dm = msg.get("guild_id") is None
+        channel_kind = "dm" if is_dm else ("solo" if is_solo else "server")
 
         # Quick reset command from phone
         if text.lower() in ("!new", "!reset", "/new"):
@@ -556,13 +568,18 @@ class DiscordBotManager:
             return
 
         loop = asyncio.get_running_loop()
-        await loop.run_in_executor(None, discord_trigger_typing_sync, bot_token, channel_id)
+        # Fire typing indicator in background so it doesn't delay Gemini (~130ms saved)
+        loop.run_in_executor(None, discord_trigger_typing_sync, bot_token, channel_id)
 
         # Inspect Discord attachments (voice messages audio/ogg OR pasted screenshots image/*)
         audio_b64: Optional[str] = None
         audio_mime = "audio/ogg"
+        audio_bytes = 0
         image_b64: Optional[str] = None
+        image_bytes = 0
 
+        t_dl = time.perf_counter()
+        downloaded_any = False
         for att in msg.get("attachments") or []:
             ctype = str(att.get("content_type") or "").lower()
             fname = str(att.get("filename") or "").lower()
@@ -570,26 +587,53 @@ class DiscordBotManager:
             if not url:
                 continue
             if not audio_b64 and (ctype.startswith("audio/") or fname.endswith((".ogg", ".mp3", ".wav", ".m4a"))):
+                downloaded_any = True
                 raw = await loop.run_in_executor(None, download_attachment_sync, url)
                 if raw:
+                    audio_bytes = len(raw)
                     audio_b64 = base64.b64encode(raw).decode("ascii")
                     audio_mime = ctype.split(";", 1)[0] if ctype.startswith("audio/") else "audio/ogg"
             elif not image_b64 and (ctype.startswith("image/") or fname.endswith((".png", ".jpg", ".jpeg", ".webp"))):
+                downloaded_any = True
                 raw = await loop.run_in_executor(None, download_attachment_sync, url)
                 if raw:
+                    image_bytes = len(raw)
                     image_b64 = base64.b64encode(raw).decode("ascii")
+        if downloaded_any:
+            timings["attachment_download_ms"] = round((time.perf_counter() - t_dl) * 1000.0, 1)
 
         if not text and not audio_b64 and not image_b64:
             return
 
-        # If user didn't attach an image, optionally snap ONLY the live WoW window if WoW is open
-        wants_snap = bool(re.search(r"\b(!snap|snap|screen|minimap|looking at|see my)\b", text, re.I))
+        # Text-only by default in Discord; snap live WoW window ONLY when user uses !snap or asks about their screen
+        wants_snap = bool(
+            re.search(
+                r"\b(!snap|snap|screen|minimap|looking at|see my|quest log|tooltip|"
+                r"is this an upgrade|an upgrade|where am i|my gear|my stats|my bags|my talents)\b",
+                text,
+                re.I,
+            )
+        )
         snapped_live_wow = False
-        if not image_b64 and (wants_snap or audio_b64):
-            wow_shot = await loop.run_in_executor(None, self.capture_wow_only)
-            if wow_shot:
-                image_b64 = wow_shot
-                snapped_live_wow = True
+        if not image_b64 and wants_snap:
+            t_cap = time.perf_counter()
+            if self.capture_wow_detailed:
+                wow_shot, cap_detail, cap_bytes = await loop.run_in_executor(None, self.capture_wow_detailed)
+                timings["capture_ms"] = round((time.perf_counter() - t_cap) * 1000.0, 1)
+                for k, v in (cap_detail or {}).items():
+                    if k != "total_ms":
+                        timings[f"capture_{k}"] = v
+                if wow_shot:
+                    image_b64 = wow_shot
+                    image_bytes = cap_bytes
+                    snapped_live_wow = True
+            else:
+                wow_shot = await loop.run_in_executor(None, self.capture_wow_only)
+                timings["capture_ms"] = round((time.perf_counter() - t_cap) * 1000.0, 1)
+                if wow_shot:
+                    image_b64 = wow_shot
+                    image_bytes = (len(wow_shot) * 3) // 4
+                    snapped_live_wow = True
 
         clean_text = re.sub(r"^!snap\s*", "", text, flags=re.I).strip()
 
@@ -603,7 +647,7 @@ class DiscordBotManager:
 
         prev_id = self.get_session_id()
         model = env.get("DEFAULT_MODEL") or "gemini-4-hydrogen"
-        thinking = env.get("DEFAULT_THINKING") or "medium"
+        thinking = env.get("DEFAULT_THINKING") or "low"
 
         res = await loop.run_in_executor(
             None,
@@ -618,10 +662,12 @@ class DiscordBotManager:
             True,
             thinking,
             prev_id,
+            trace_id,
         )
 
         # Auto-recover if previous_interaction_id expired
         if not res.get("ok") and prev_id and re.search(r"interaction|not found|404|403", res.get("error", ""), re.I):
+            first_attempt_ms = (res.get("timingsMs") or {}).get("gemini_api_ms", 0.0)
             self.set_session_id(None)
             res = await loop.run_in_executor(
                 None,
@@ -636,25 +682,56 @@ class DiscordBotManager:
                 True,
                 thinking,
                 None,
+                trace_id,
             )
+            timings["gemini_retry_ms"] = first_attempt_ms
+
+        g_timings = res.get("timingsMs") or {}
+        if "gemini_api_ms" in g_timings:
+            timings["gemini_api_ms"] = g_timings["gemini_api_ms"]
+        if "parse_ms" in g_timings:
+            timings["parse_ms"] = g_timings["parse_ms"]
 
         if not res.get("ok"):
-            await loop.run_in_executor(
+            t_rep = time.perf_counter()
+            rep_ok, _ = await loop.run_in_executor(
                 None,
                 discord_send_reply_sync,
                 bot_token,
                 channel_id,
                 msg_id,
-                "Co-Pilot Error",
+                "Coach Error",
                 res.get("error") or "Gemini request failed.",
             )
+            timings["discord_reply_ms"] = round((time.perf_counter() - t_rep) * 1000.0, 1)
+            timings["total_e2e_ms"] = round((time.perf_counter() - t_start) * 1000.0, 1)
+            if self.record_metrics:
+                self.record_metrics({
+                    "trace_id": trace_id,
+                    "source": "discord_bot",
+                    "model": model,
+                    "thinking_level": thinking,
+                    "search_enabled": True,
+                    "search_triggered": False,
+                    "has_audio": bool(audio_b64),
+                    "audio_bytes": audio_bytes,
+                    "has_image": bool(image_b64),
+                    "image_bytes": image_bytes,
+                    "discord_channel": channel_kind,
+                    "discord_posted": True,
+                    "discord_ok": bool(rep_ok),
+                    "ok": False,
+                    "error_kind": "gemini_error",
+                    "timings_ms": timings,
+                })
             return
 
         if res.get("interactionId"):
             self.set_session_id(res["interactionId"])
 
         attach_img = image_b64 if (snapped_live_wow and res.get("includeScreenshot", True)) else None
-        await loop.run_in_executor(
+        t_rep = time.perf_counter()
+        rep_ok, _ = await loop.run_in_executor(
             None,
             discord_send_reply_sync,
             bot_token,
@@ -666,12 +743,39 @@ class DiscordBotManager:
             res.get("sources") or [],
             attach_img,
         )
+        timings["discord_reply_ms"] = round((time.perf_counter() - t_rep) * 1000.0, 1)
+        timings["total_e2e_ms"] = round((time.perf_counter() - t_start) * 1000.0, 1)
+
+        if self.record_metrics:
+            self.record_metrics({
+                "trace_id": trace_id,
+                "source": "discord_bot",
+                "model": res.get("model") or model,
+                "thinking_level": thinking,
+                "search_enabled": True,
+                "search_triggered": bool(res.get("searchTriggered", False)),
+                "search_queries_count": int(res.get("searchQueriesCount") or 0),
+                "has_audio": bool(audio_b64),
+                "audio_bytes": audio_bytes or int(res.get("audioBytes") or 0),
+                "has_image": bool(image_b64),
+                "image_bytes": image_bytes or int(res.get("imageBytes") or 0),
+                "image_attached_to_discord": bool(attach_img),
+                "callouts_count": len(res.get("callouts") or []),
+                "discord_channel": channel_kind,
+                "discord_posted": True,
+                "discord_ok": bool(rep_ok),
+                "ok": True,
+                "usage": res.get("usage") or {},
+                "timings_ms": timings,
+            })
 
         # Notify open Mac browser UI so the feed stays in sync too
         if self.on_bot_exchange:
             try:
                 maybe = self.on_bot_exchange({
                     "type": "discord_bot_reply",
+                    "traceId": trace_id,
+                    "timingsMs": timings,
                     "author": author_name,
                     "question": res.get("heard") or clean_text,
                     "title": res.get("title") or "WoW AI Coach",

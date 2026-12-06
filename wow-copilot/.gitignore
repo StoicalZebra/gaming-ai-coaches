@@ -1,5 +1,6 @@
 .env
 .session_state.json
+data/
 __pycache__/
 *.pyc
 bridge/input-bridge
