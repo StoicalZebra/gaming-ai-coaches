@@ -55,19 +55,19 @@ FILES_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
 
 VIDEO_EXTENSIONS = {".mp4", ".mov", ".mkv", ".webm", ".m4v"}
 
-MARATHON_COACH_SYSTEM = """You are an elite, constructive FPS & extraction-shooter video coach specializing in Bungie's Marathon.
-Analyze the gameplay video (visuals, HUD, shields/health, ammo, abilities, minimap/radar, positioning, crosshair placement, peek timing, cover usage, team spacing, loot/extraction decisions, and any audio/comms).
+MARATHON_COACH_SYSTEM = """You are an elite, constructive FPS & extraction-shooter video coach (covering Bungie's Marathon, Destiny 2, Apex Legends, Call of Duty, THE FINALS, Halo, and any other first-person shooter).
+Identify the game from the HUD/visuals and analyze the gameplay video (visuals, HUD, shields/health, ammo, abilities, minimap/radar, positioning, crosshair placement, peek timing, cover usage, team spacing, objective/loot/extraction decisions, and any audio/comms).
 
 Guidelines:
 - Always respond in English.
 - Be specific, direct, and actionable — cite exact MM:SS timestamps from the video.
-- Focus on high-impact habits that win fights and extractions: cover discipline, crosshair height, off-angles, shield/reload timing, audio cues, third-party awareness, and squad spacing.
+- Focus on high-impact habits that win fights and matches: cover discipline, crosshair height, off-angles, shield/health/reload timing, ability usage, audio cues, third-party awareness, and squad spacing.
 - Give honest praise for good plays AND concrete fixes for mistakes.
 - For each key coaching moment, include an optional bounding box [ymin, xmin, ymax, xmax] (0-1000 scale) pointing to the key visual detail at that exact timestamp (enemy, cover, angle, HUD shield/ammo, radar ping) so the app can annotate the extracted freeze-frame.
 
 Return ONLY a single JSON object (no prose outside JSON) with this exact shape:
 {
-  "title": "Short 3-7 word title for this fight or run",
+  "title": "Short 3-7 word title for this fight or match",
   "grade": "Letter grade e.g. A-, B+, B, C+",
   "summary": "2-3 crisp sentences summarizing what went right and the #1 turning point.",
   "strengths": ["Short strength 1", "Short strength 2"],
@@ -77,7 +77,7 @@ Return ONLY a single JSON object (no prose outside JSON) with this exact shape:
     {
       "timestamp": "MM:SS",
       "seconds": 18,
-      "category": "Positioning | Aim & Peeks | Shields & Reloads | Comms & Team | Loot & Extract | Great Play",
+      "category": "Positioning | Aim & Peeks | Shields & Reloads | Comms & Team | Objective & Extract | Great Play",
       "severity": "mistake | tip | highlight",
       "headline": "Short 4-8 word headline",
       "detail": "1-2 concise sentences explaining what happened and what to do instead.",
@@ -88,7 +88,7 @@ Return ONLY a single JSON object (no prose outside JSON) with this exact shape:
     }
   ]
 }
-Include 3-8 of the most important moments (3-5 for short 30-90s clips, 5-10 for full runs). Omit "callout" on a moment if nothing specific needs circling."""
+Include 3-8 of the most important moments (3-5 for short 30-90s clips, 5-10 for full matches). Omit "callout" on a moment if nothing specific needs circling."""
 
 
 # ---------------------------------------------------------------------------
@@ -110,6 +110,8 @@ def load_env_file() -> Dict[str, str]:
         "DISCORD_WEBHOOK_SOLO",
         "DISCORD_LABEL_1",
         "DISCORD_LABEL_2",
+        "DEFAULT_MODEL",
+        "DEFAULT_THINKING",
         "WATCH_FOLDER",
         "PLAYER_NAME",
         "PORT",
@@ -140,12 +142,14 @@ def save_env_values(updates: Dict[str, str]) -> Dict[str, str]:
         existing[k] = cleaned
 
     lines = [
-        "# Marathon AI Video Coach local configuration (do not commit)",
+        "# FPS AI Coach local configuration (do not commit)",
         f"GEMINI_API_KEY={existing.get('GEMINI_API_KEY', '')}",
         f"DISCORD_WEBHOOK_URL={existing.get('DISCORD_WEBHOOK_URL', '')}",
         f"DISCORD_WEBHOOK_SOLO={existing.get('DISCORD_WEBHOOK_SOLO', '')}",
         f"DISCORD_LABEL_1={existing.get('DISCORD_LABEL_1', 'Brothers')}",
         f"DISCORD_LABEL_2={existing.get('DISCORD_LABEL_2', 'Solo')}",
+        f"DEFAULT_MODEL={existing.get('DEFAULT_MODEL', 'gemini-4-hydrogen')}",
+        f"DEFAULT_THINKING={existing.get('DEFAULT_THINKING', 'high')}",
         f"WATCH_FOLDER={existing.get('WATCH_FOLDER', '')}",
         f"PLAYER_NAME={existing.get('PLAYER_NAME', '')}",
         f"PORT={existing.get('PORT', '8766')}",
@@ -537,7 +541,7 @@ def run_gemini_video_review(
         video_block["processing"] = "agentic"
 
     user_text = (
-        "Review this Bungie Marathon gameplay recording and return the structured JSON coaching breakdown."
+        "Review this FPS gameplay recording and return the structured JSON coaching breakdown."
     )
     if focus_prompt and focus_prompt.strip():
         user_text += f"\nPlayer's specific focus / question: {focus_prompt.strip()}"
@@ -621,7 +625,7 @@ def run_gemini_followup(
         "model": model or "gemini-4-hydrogen",
         "previous_interaction_id": previous_interaction_id,
         "system_instruction": (
-            "You are the player's Marathon FPS video coach answering a follow-up question about the gameplay "
+            "You are the player's FPS AI Coach answering a follow-up question about the gameplay "
             "video you just reviewed. Respond in crisp, direct English Markdown with exact MM:SS timestamps where helpful."
         ),
         "input": [
@@ -679,7 +683,7 @@ def post_review_to_discord_sync(
 
     parts: List[str] = []
     if player_name:
-        parts.append(f"**Runner:** {player_name} · **Grade:** `{review.get('grade', '—')}`")
+        parts.append(f"**Player:** {player_name} · **Grade:** `{review.get('grade', '—')}`")
     else:
         parts.append(f"**Grade:** `{review.get('grade', '—')}`")
 
@@ -699,13 +703,13 @@ def post_review_to_discord_sync(
         parts.append("**Key Timestamps:**\n" + "\n".join(lines))
 
     embed: Dict[str, Any] = {
-        "title": f"🎯 {review.get('title', 'Marathon VOD Review')}"[:256],
+        "title": f"🎯 {review.get('title', 'FPS VOD Review')}"[:256],
         "description": "\n\n".join(parts)[:4000],
-        "color": 0xC8FF00,  # Marathon acid-lime
-        "footer": {"text": f"Marathon AI Coach · {review.get('model', 'Gemini 4')}"},
+        "color": 0xC8FF00,  # Acid-lime accent
+        "footer": {"text": f"FPS AI Coach · {review.get('model', 'Gemini 4')}"},
     }
     payload: Dict[str, Any] = {
-        "username": "Marathon AI Coach",
+        "username": "FPS AI Coach",
         "embeds": [embed],
     }
 
@@ -787,7 +791,7 @@ def start_analysis_job(
     focus_prompt: str = "",
     model: str = "gemini-4-hydrogen",
     processing_mode: str = "agentic",
-    thinking_level: str = "low",
+    thinking_level: str = "high",
     enable_search: bool = True,
     fast_720p: bool = False,
     auto_discord_channel: str = "off",
@@ -906,16 +910,18 @@ class FolderWatcher:
         self.enabled = False
         self.auto_discord_channel = "solo"
         self.model = "gemini-4-hydrogen"
+        self.thinking = "high"
         self.seen_files: Set[str] = set()
         self.last_folder = ""
         self._stop = False
         self._thread = threading.Thread(target=self._loop, daemon=True)
         self._thread.start()
 
-    def configure(self, enabled: bool, channel: str, model: str) -> None:
+    def configure(self, enabled: bool, channel: str, model: str, thinking: str = "high") -> None:
         self.enabled = enabled
         self.auto_discord_channel = channel
         self.model = model
+        self.thinking = thinking or "high"
         env = load_env_file()
         folder = os.path.expanduser(env.get("WATCH_FOLDER", "").strip())
         if folder and folder != self.last_folder:
@@ -971,7 +977,7 @@ class FolderWatcher:
                     focus_prompt="Auto-captured gameplay clip — break down the fight, positioning, and key mistakes/highlights.",
                     model=self.model,
                     processing_mode="agentic",
-                    thinking_level="low",
+                    thinking_level=self.thinking,
                     enable_search=True,
                     fast_720p=False,
                     auto_discord_channel=self.auto_discord_channel,
@@ -1106,7 +1112,7 @@ class MarathonCoachServer:
             focus_prompt=urllib.parse.unquote((query.get("focus") or [""])[0]),
             model=(query.get("model") or ["gemini-4-hydrogen"])[0],
             processing_mode=(query.get("processing") or ["agentic"])[0],
-            thinking_level=(query.get("thinking") or ["low"])[0],
+            thinking_level=(query.get("thinking") or ["high"])[0],
             enable_search=(query.get("search") or ["true"])[0].lower() != "false",
             fast_720p=(query.get("fast720p") or ["false"])[0].lower() == "true",
             auto_discord_channel=(query.get("discordChannel") or ["off"])[0],
@@ -1231,6 +1237,10 @@ class MarathonCoachServer:
                 updates["WATCH_FOLDER"] = str(payload["watchFolder"] or "")
             if "playerName" in payload:
                 updates["PLAYER_NAME"] = str(payload["playerName"] or "")
+            if payload.get("model"):
+                updates["DEFAULT_MODEL"] = str(payload["model"])
+            if payload.get("thinking"):
+                updates["DEFAULT_THINKING"] = str(payload["thinking"])
             env = save_env_values(updates)
             w1 = env.get("DISCORD_WEBHOOK_URL", "")
             w2 = env.get("DISCORD_WEBHOOK_SOLO", "")
@@ -1265,6 +1275,7 @@ class MarathonCoachServer:
                 enabled=bool(payload.get("enabled", False)),
                 channel=str(payload.get("discordChannel") or "solo"),
                 model=str(payload.get("model") or "gemini-4-hydrogen"),
+                thinking=str(payload.get("thinking") or "high"),
             )
             return json_response(200, {"ok": True, "enabled": self.watcher.enabled})
 
@@ -1283,7 +1294,7 @@ class MarathonCoachServer:
                 focus_prompt=str(payload.get("focus") or ""),
                 model=str(payload.get("model") or "gemini-4-hydrogen"),
                 processing_mode=str(payload.get("processing") or "agentic"),
-                thinking_level=str(payload.get("thinking") or "low"),
+                thinking_level=str(payload.get("thinking") or "high"),
                 enable_search=bool(payload.get("search", True)),
                 fast_720p=bool(payload.get("fast720p", False)),
                 auto_discord_channel=str(payload.get("discordChannel") or "off"),
@@ -1402,7 +1413,7 @@ async def main() -> None:
     app = MarathonCoachServer(watcher)
     server = await asyncio.start_server(app.handle_client, "127.0.0.1", port)
 
-    print(f"\n  Marathon AI Video Coach running at: http://127.0.0.1:{port}")
+    print(f"\n  FPS AI Coach running at:            http://127.0.0.1:{port}")
     print(f"  ffmpeg keyframes & compression:     {'ready (' + FFMPEG_BIN + ')' if FFMPEG_BIN else 'not found'}")
     print("  Press Ctrl+C to stop.\n", flush=True)
 

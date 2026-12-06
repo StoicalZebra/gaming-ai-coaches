@@ -20,10 +20,10 @@ Real-time on-demand voice-to-visual + **two-way Discord Bot** coach for **World 
 
 ---
 
-## 2. [Marathon AI Video Coach](./marathon-coach)
-Post-fight and full-run VOD video coaching app for **Bungie's Marathon** (macOS).
+## 2. [FPS AI Coach](./marathon-coach)
+Post-fight and full-match VOD video coaching app for **any FPS** — Bungie's **Marathon**, **Apex Legends**, **Destiny 2**, **Call of Duty**, **THE FINALS**, **Halo**, and more (macOS).
 
-- **How it works:** Drop in a 30–60s Xbox Share clip or a 60-minute Xbox USB recording (or auto-watch your Xbox OneDrive captures folder) → auto-compresses huge files with `ffmpeg` → uploads to the **Gemini Files API** → analyzes with **Gemini 4 Agentic Video Understanding** (`"processing": "agentic"`, up to 88% fewer video tokens on long VODs) → extracts annotated freeze-frames at every key timestamp → lets you click timestamps to seek, ask follow-up questions, track cross-match habits, and post breakdowns to Discord.
+- **How it works:** Drop in a 30–60s Xbox Share clip or a 60-minute Xbox USB recording (or enable **Auto-Watch** on your synced Xbox OneDrive `Xbox Game DVR` folder) → auto-compresses huge (>1.5 GB) files with `ffmpeg` → uploads to the **Gemini Files API** → analyzes with **Gemini 4 Hydrogen (`High` thinking + Agentic Video Understanding**, up to 88% fewer video tokens on long VODs) → extracts annotated freeze-frames at every key timestamp → lets you click timestamps to seek, ask follow-up questions, track cross-match habits, and auto-post breakdowns to Discord.
 - **Quick start:** `./marathon-coach/start.sh` (runs on `http://127.0.0.1:8766`, alongside WoW AI Coach)
 
 ---

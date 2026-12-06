@@ -71,7 +71,7 @@ const state = {
   watchFolder: '',
   watcherEnabled: false,
   model: localStorage.getItem('mc_model') || 'gemini-4-hydrogen',
-  thinking: localStorage.getItem('mc_thinking') || 'low',
+  thinking: localStorage.getItem('mc_thinking') || 'high',
   discordChannel: localStorage.getItem('mc_discord_ch') || 'off',
   discordChannels: {
     primary: { label: 'Brothers', configured: false, masked: '' },
@@ -215,10 +215,18 @@ function syncWatcherUi() {
   );
 }
 
-async function loadReviews(selectId = null) {
+async function loadReviews(selectId = null, { background = false } = {}) {
   const res = await fetch('/api/reviews');
   const data = await res.json();
-  state.reviews = data.reviews || [];
+  const nextReviews = data.reviews || [];
+  const prevSig = state.reviews.map((r) => `${r.id}:${(r.followUps || []).length}`).join('|');
+  const nextSig = nextReviews.map((r) => `${r.id}:${(r.followUps || []).length}`).join('|');
+
+  if (background && prevSig === nextSig) {
+    return;
+  }
+
+  state.reviews = nextReviews;
   state.habits = data.habits || null;
 
   renderHabits();
@@ -226,6 +234,11 @@ async function loadReviews(selectId = null) {
 
   if (selectId) {
     openReview(selectId);
+  } else if (background) {
+    // Never reload or interrupt the active video player during background polling
+    if (!state.activeReviewId && state.reviews.length > 0) {
+      openReview(state.reviews[0].id);
+    }
   } else if (state.activeReviewId && state.reviews.some((r) => r.id === state.activeReviewId)) {
     openReview(state.activeReviewId);
   } else if (state.reviews.length > 0 && !state.activeReviewId) {
@@ -296,8 +309,8 @@ function renderReviewList() {
 async function openReview(reviewId) {
   const rev = state.reviews.find((r) => r.id === reviewId);
   if (!rev) return;
+  const sameReview = el.vodPlayer.dataset.reviewId === rev.id;
   state.activeReviewId = rev.id;
-  state.activeAnnotatedLeadFrame = null;
   renderReviewList();
 
   el.emptyStage.classList.add('hidden');
@@ -312,53 +325,57 @@ async function openReview(reviewId) {
   el.revFixes.innerHTML = (rev.topFixes || []).map((s) => `<li>${escapeHtml(s)}</li>`).join('') || '<li>—</li>';
   el.revTags.innerHTML = (rev.habitTags || []).map((t) => `<span class="tag">#${escapeHtml(t)}</span>`).join('');
 
-  el.vodPlayer.src = `/api/video/${encodeURIComponent(rev.id)}`;
+  if (!sameReview) {
+    state.activeAnnotatedLeadFrame = null;
+    el.vodPlayer.dataset.reviewId = rev.id;
+    el.vodPlayer.src = `/api/video/${encodeURIComponent(rev.id)}`;
 
-  // Moments grid
-  el.momentsGrid.innerHTML = '';
-  for (const mom of rev.moments || []) {
-    const card = document.createElement('div');
-    const sev = ['mistake', 'highlight', 'tip'].includes(mom.severity) ? mom.severity : 'tip';
-    card.className = `moment-card sev-${sev}`;
+    // Moments grid (only rebuild when switching to a different review)
+    el.momentsGrid.innerHTML = '';
+    for (const mom of rev.moments || []) {
+      const card = document.createElement('div');
+      const sev = ['mistake', 'highlight', 'tip'].includes(mom.severity) ? mom.severity : 'tip';
+      card.className = `moment-card sev-${sev}`;
 
-    let imgEl = null;
-    if (mom.frameFile) {
-      imgEl = document.createElement('img');
-      imgEl.className = 'moment-img';
-      imgEl.src = `/api/frames/${encodeURIComponent(mom.frameFile)}`;
-      imgEl.alt = mom.headline;
-      card.appendChild(imgEl);
-    }
+      let imgEl = null;
+      if (mom.frameFile) {
+        imgEl = document.createElement('img');
+        imgEl.className = 'moment-img';
+        imgEl.src = `/api/frames/${encodeURIComponent(mom.frameFile)}`;
+        imgEl.alt = mom.headline;
+        card.appendChild(imgEl);
+      }
 
-    const body = document.createElement('div');
-    body.className = 'moment-body';
-    body.innerHTML = `
-      <div class="moment-top">
-        <span class="ts-badge">▶ ${escapeHtml(mom.timestamp || fmtDuration(mom.seconds))}</span>
-        <span class="cat-badge">${escapeHtml(mom.category || '')}</span>
-      </div>
-      <div class="moment-headline">${escapeHtml(mom.headline || '')}</div>
-      <div class="moment-detail">${escapeHtml(mom.detail || '')}</div>
-    `;
-    card.appendChild(body);
+      const body = document.createElement('div');
+      body.className = 'moment-body';
+      body.innerHTML = `
+        <div class="moment-top">
+          <span class="ts-badge">▶ ${escapeHtml(mom.timestamp || fmtDuration(mom.seconds))}</span>
+          <span class="cat-badge">${escapeHtml(mom.category || '')}</span>
+        </div>
+        <div class="moment-headline">${escapeHtml(mom.headline || '')}</div>
+        <div class="moment-detail">${escapeHtml(mom.detail || '')}</div>
+      `;
+      card.appendChild(body);
 
-    card.addEventListener('click', () => {
-      el.vodPlayer.currentTime = Math.max(0, Number(mom.seconds || 0));
-      el.vodPlayer.play().catch(() => {});
-      el.vodPlayer.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    });
-    el.momentsGrid.appendChild(card);
-
-    // Draw tactical callout box asynchronously onto extracted keyframe
-    if (imgEl && mom.callout) {
-      annotateFrameUrl(imgEl.src, mom.callout).then((dataUrl) => {
-        if (dataUrl) {
-          imgEl.src = dataUrl;
-          if (!state.activeAnnotatedLeadFrame) {
-            state.activeAnnotatedLeadFrame = dataUrl;
-          }
-        }
+      card.addEventListener('click', () => {
+        el.vodPlayer.currentTime = Math.max(0, Number(mom.seconds || 0));
+        el.vodPlayer.play().catch(() => {});
+        el.vodPlayer.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
       });
+      el.momentsGrid.appendChild(card);
+
+      // Draw tactical callout box asynchronously onto extracted keyframe
+      if (imgEl && mom.callout) {
+        annotateFrameUrl(imgEl.src, mom.callout).then((dataUrl) => {
+          if (dataUrl) {
+            imgEl.src = dataUrl;
+            if (!state.activeAnnotatedLeadFrame) {
+              state.activeAnnotatedLeadFrame = dataUrl;
+            }
+          }
+        });
+      }
     }
   }
 
@@ -477,11 +494,13 @@ async function pollJob(jobId) {
       const job = data.job;
       showJobProgress(`${job.fileName}: ${job.stage}`);
       if (job.status === 'completed') {
+        state.activeJobId = null;
         hideJobProgress();
         await loadReviews(job.reviewId);
         return;
       }
       if (job.status === 'failed') {
+        state.activeJobId = null;
         hideJobProgress();
         alert(`Analysis failed: ${job.error || 'Unknown error'}`);
         return;
@@ -524,6 +543,8 @@ async function saveSettings() {
   const payload = {
     playerName: el.inpPlayer.value.trim(),
     watchFolder: el.inpWatchFolder.value.trim(),
+    model: state.model,
+    thinking: state.thinking,
     discordLabel1: el.inpLabel1.value.trim() || 'Brothers',
     discordLabel2: el.inpLabel2.value.trim() || 'Solo',
   };
@@ -587,7 +608,7 @@ el.chkWatcher.addEventListener('change', async () => {
   const res = await fetch('/api/watcher', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ enabled, discordChannel: ch, model: state.model }),
+    body: JSON.stringify({ enabled, discordChannel: ch, model: state.model, thinking: state.thinking }),
   });
   const data = await res.json();
   state.watcherEnabled = Boolean(data.enabled);
@@ -628,6 +649,9 @@ el.btnDeleteReview.addEventListener('click', async () => {
   if (!confirm('Delete this review from local history?')) return;
   await fetch(`/api/reviews/${encodeURIComponent(state.activeReviewId)}`, { method: 'DELETE' });
   state.activeReviewId = null;
+  delete el.vodPlayer.dataset.reviewId;
+  el.vodPlayer.removeAttribute('src');
+  el.vodPlayer.load();
   el.activeReview.classList.add('hidden');
   el.emptyStage.classList.remove('hidden');
   await loadReviews();
@@ -669,7 +693,7 @@ el.btnSaveSettings.addEventListener('click', saveSettings);
 // Periodically refresh list if Auto-Watch is running so new Xbox clips pop in live
 setInterval(() => {
   if (state.watcherEnabled && !state.activeJobId) {
-    loadReviews();
+    loadReviews(null, { background: true });
   }
 }, 10000);
 

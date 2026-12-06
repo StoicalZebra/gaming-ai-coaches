@@ -3,17 +3,18 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Marathon AI Video Coach — Gemini 4</title>
+  <title>FPS AI Coach — Gemini 4</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🎯</text></svg>" />
   <link rel="stylesheet" href="/style.css" />
 </head>
 <body>
   <div class="shell">
     <header class="topbar">
       <div class="brand">
-        <div class="emblem" aria-hidden="true">◎</div>
+        <div class="emblem" aria-hidden="true">🎯</div>
         <div>
-          <h1>MARATHON AI COACH</h1>
-          <p class="subtitle">Gemini 4 Agentic Video Review · Xbox OneDrive Auto-Watch · 60-Min VOD Breakdown</p>
+          <h1>FPS AI COACH</h1>
+          <p class="subtitle">Gemini 4 Agentic Video Review · Xbox OneDrive Auto-Watch · Any FPS Clip or 60-Min VOD</p>
         </div>
       </div>
 
@@ -30,7 +31,7 @@
       <div class="ingest-grid">
         <div id="drop-zone" class="drop-zone" tabindex="0">
           <input id="file-input" type="file" accept="video/mp4,video/quicktime,video/x-matroska,video/webm,.mp4,.mov,.mkv,.webm" class="hidden" />
-          <div class="drop-title">Drop a Marathon clip or 60-min Xbox USB recording here</div>
+          <div class="drop-title">Drop an FPS clip or 60-min Xbox USB recording here</div>
           <div class="drop-sub">or <strong>click to browse</strong> · MP4, MOV, MKV · auto-compresses huge 4K files via ffmpeg</div>
         </div>
 
@@ -123,11 +124,12 @@
       <section class="panel review-stage">
         <div id="empty-stage" class="empty-stage">
           <div class="empty-icon">🎯</div>
-          <h2>Drop Your First Marathon Clip</h2>
+          <h2>Drop Your First FPS Clip</h2>
           <p>
-            Works with <strong>30–60s Xbox Share clips</strong> (via OneDrive auto-watch) and
-            <strong>60-minute Xbox USB recordings</strong>. Gemini 4 Agentic Video dynamically zooms in on
-            every gunfight, extracts annotated freeze-frames, and lets you ask follow-up questions.
+            Works with <strong>Marathon, Destiny 2, Apex, CoD, THE FINALS</strong>, or any shooter —
+            30–60s Xbox Share clips (via OneDrive auto-watch) and <strong>60-minute Xbox USB recordings</strong>.
+            Gemini 4 Agentic Video dynamically zooms in on every gunfight, extracts annotated freeze-frames,
+            and lets you ask follow-up questions.
           </p>
         </div>
 
@@ -193,7 +195,7 @@
   <div id="settings-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
     <div class="modal-card">
       <div class="modal-head">
-        <h2 id="settings-title">Marathon Coach Settings</h2>
+        <h2 id="settings-title">FPS AI Coach Settings</h2>
         <button id="btn-close-settings" class="btn btn-ghost btn-sm" type="button">✕</button>
       </div>
 
@@ -222,9 +224,9 @@
           <div class="field">
             <label for="sel-thinking">Thinking Level</label>
             <select id="sel-thinking">
-              <option value="low" selected>Low (Fastest)</option>
-              <option value="medium">Medium (Deeper VOD Review)</option>
-              <option value="high">High (Deepest)</option>
+              <option value="low">Low (Fastest)</option>
+              <option value="medium">Medium (Balanced)</option>
+              <option value="high" selected>High (Recommended — Deepest)</option>
             </select>
           </div>
         </div>
