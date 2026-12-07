@@ -1,5 +1,5 @@
 /**
- * WoW AI Co-Pilot — Gemini 4 Voice-to-Visual + Discord Auto-Post Client
+ * WoW AI Coach — Gemini 4 Voice-to-Visual + Discord Auto-Post Client
  *
  * Flow:
  *  1. User holds global hotkey (Right Option), controller combo (L1+R1), Space, or Hold button.

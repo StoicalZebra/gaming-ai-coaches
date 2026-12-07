@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-WoW AI Co-Pilot Local Server (Zero external Python dependencies)
+WoW AI Coach Local Server (Zero external Python dependencies)
 
 Provides:
   - Static web app hosting (http://127.0.0.1:8765)
@@ -174,7 +174,7 @@ def save_env_values(updates: Dict[str, str]) -> Dict[str, str]:
         existing[k] = cleaned
 
     lines = [
-        "# WoW AI Co-Pilot local configuration (do not commit)",
+        "# WoW AI Coach local configuration (do not commit)",
         f"GEMINI_API_KEY={existing.get('GEMINI_API_KEY', '')}",
         f"DISCORD_WEBHOOK_URL={existing.get('DISCORD_WEBHOOK_URL', '')}",
         f"DISCORD_WEBHOOK_SOLO={existing.get('DISCORD_WEBHOOK_SOLO', '')}",
@@ -592,7 +592,7 @@ def parse_structured_answer(raw_text: str) -> Dict[str, Any]:
                         pass
             return {
                 "heard": str(obj.get("heard") or "").strip(),
-                "title": str(obj.get("title") or "WoW AI Co-Pilot").strip()[:200],
+                "title": str(obj.get("title") or "WoW AI Coach").strip()[:200],
                 "answer": str(obj.get("answer") or "").strip(),
                 "includeScreenshot": bool(obj.get("include_screenshot", True)),
                 "callouts": callouts[:5],
@@ -602,7 +602,7 @@ def parse_structured_answer(raw_text: str) -> Dict[str, Any]:
 
     return {
         "heard": "",
-        "title": "WoW AI Co-Pilot",
+        "title": "WoW AI Coach",
         "answer": raw_text.strip() or "(Empty response from Gemini)",
         "includeScreenshot": True,
         "callouts": [],
@@ -1473,7 +1473,7 @@ async def main() -> None:
     app = LocalAppServer(bridge, bot)
     server = await asyncio.start_server(app.handle_client, "127.0.0.1", port)
 
-    print(f"\n  WoW AI Co-Pilot (Gemini 4 + Discord) running at: http://127.0.0.1:{port}")
+    print(f"\n  WoW AI Coach (Gemini 4 + Discord) running at: http://127.0.0.1:{port}")
     print(f"  Native input bridge: {'active' if bridge.last_status['running'] else bridge.last_status['message']}")
     print(f"  Discord 2-Way Bot:   {'connecting…' if env.get('DISCORD_BOT_TOKEN') else 'not configured (add Bot Token in Settings)'}")
     print("  Press Ctrl+C to stop.\n", flush=True)

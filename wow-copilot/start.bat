@@ -19,7 +19,7 @@ if "%PY_CMD%"=="" (
 if "%PY_CMD%"=="" (
     echo.
     echo  ============================================================
-    echo   Python 3 is required to run WoW AI Co-Pilot.
+    echo   Python 3 is required to run WoW AI Coach.
     echo   Install it free from the Microsoft Store ("Python 3.12")
     echo   or https://www.python.org/downloads/
     echo   (Check "Add Python to PATH" during install!)
@@ -37,7 +37,7 @@ if exist ".env" (
 )
 
 echo.
-echo  Starting WoW AI Co-Pilot on http://127.0.0.1:%PORT% ...
+echo  Starting WoW AI Coach on http://127.0.0.1:%PORT% ...
 echo  Close this window (or press Ctrl+C) when you're done playing.
 echo.
 

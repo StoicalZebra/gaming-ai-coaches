@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Zero-dependency Discord Gateway v10 Bot for WoW AI Co-Pilot.
+Zero-dependency Discord Gateway v10 Bot for WoW AI Coach.
 
 Uses Python 3 stdlib asyncio + ssl + urllib only (no discord.py required).
 Features:
@@ -451,7 +451,7 @@ class DiscordBotManager:
                         if t == "READY":
                             user = d.get("user") or {}
                             self.status["connected"] = True
-                            self.status["username"] = user.get("username", "AI CoPilot")
+                            self.status["username"] = user.get("username", "AI Coach")
                             self.status["userId"] = str(user.get("id", ""))
                             self.status["error"] = ""
                             print(
@@ -511,7 +511,7 @@ class DiscordBotManager:
             bool(ref_author)
             and (
                 str(ref_author.get("id", "")) == bot_id
-                or bool(ref_author.get("bot"))  # Also catches replies to our WoW AI Co-Pilot webhook cards!
+                or bool(ref_author.get("bot"))  # Also catches replies to our WoW AI Coach webhook cards!
             )
         )
 

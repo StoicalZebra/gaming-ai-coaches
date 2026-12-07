@@ -21,9 +21,11 @@ Real-time on-demand voice-to-visual + **two-way Discord Bot** coach for **World 
 ---
 
 ## 2. [FPS AI Coach](./marathon-coach)
-Post-fight and full-match VOD video coaching app for **any FPS** — Bungie's **Marathon**, **Apex Legends**, **Destiny 2**, **Call of Duty**, **THE FINALS**, **Halo**, and more (macOS).
+Trends-first post-fight and full-match VOD video coaching dashboard for **any FPS** — Bungie's **Marathon**, **Apex Legends**, **Destiny 2**, **Fortnite (First-Person)**, **Call of Duty**, **THE FINALS**, **Halo**, and more (macOS).
 
-- **How it works:** Drop in a 30–60s Xbox Share clip or a 60-minute Xbox USB recording (or enable **Auto-Watch** on your synced Xbox OneDrive `Xbox Game DVR` folder) → auto-compresses huge (>1.5 GB) files with `ffmpeg` → uploads to the **Gemini Files API** → analyzes with **Gemini 4 Hydrogen (`High` thinking + Agentic Video Understanding**, up to 88% fewer video tokens on long VODs) → extracts annotated freeze-frames at every key timestamp → lets you click timestamps to seek, ask follow-up questions, track cross-match habits, and auto-post breakdowns to Discord.
+- **Performance Trends Hero:** Opens straight to your **Grade Trend Line Chart** (with regression slope & clickable dots), **Game Filter Pills** (`All Games`, `Marathon`, `Apex Legends`, `Fortnite`, etc.), **Habit Radar** (mistake category trend arrows + `#1 Focus` cue), and a 1-click **Coach Briefing** across your last 10 runs.
+- **Hands-Free Xbox OneDrive Auto-Watch:** Starts **active by default** whenever your `WATCH_FOLDER` is configured (safely skipping existing clips on launch), paired with a collapsed-by-default top upload bar and a managed **Reviewed Runs** Table of Contents sidebar (latest 5 upfront, older runs collapsible).
+- **How it works:** Drop in a 30–60s Xbox Share clip or a 60-minute Xbox USB recording (or let Xbox OneDrive Auto-Watch catch new captures automatically) → auto-compresses huge (>1.5 GB) files with `ffmpeg` → uploads to the **Gemini Files API** → analyzes with **Gemini 4 Hydrogen (`High` thinking + Agentic Video Understanding**, up to 88% fewer video tokens on long VODs) → extracts annotated freeze-frames at every key timestamp → lets you click timestamps to seek, ask follow-up questions, and auto-post breakdowns to Discord.
 - **Quick start:** `./marathon-coach/start.sh` (runs on `http://127.0.0.1:8766`, alongside WoW AI Coach)
 
 ---

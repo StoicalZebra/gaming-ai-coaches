@@ -14,7 +14,7 @@
         <div class="emblem" aria-hidden="true">🎯</div>
         <div>
           <h1>FPS AI COACH</h1>
-          <p class="subtitle">Gemini 4 Agentic Video Review · Xbox OneDrive Auto-Watch · Any FPS Clip or 60-Min VOD</p>
+          <p class="subtitle">Trends Over Time · Gemini 4 Agentic Video Review · Xbox OneDrive Auto-Watch</p>
         </div>
       </div>
 
@@ -26,169 +26,284 @@
       </div>
     </header>
 
-    <!-- Upload / Watch Bar -->
-    <section class="panel ingest-panel">
-      <div class="ingest-grid">
-        <div id="drop-zone" class="drop-zone" tabindex="0">
-          <input id="file-input" type="file" accept="video/mp4,video/quicktime,video/x-matroska,video/webm,.mp4,.mov,.mkv,.webm" class="hidden" />
-          <div class="drop-title">Drop an FPS clip or 60-min Xbox USB recording here</div>
-          <div class="drop-sub">or <strong>click to browse</strong> · MP4, MOV, MKV · auto-compresses huge 4K files via ffmpeg</div>
+    <!-- Collapsible Upload & Controls Bar (starts collapsed for maximum vertical space) -->
+    <section class="panel ingest-panel" id="ingest-panel">
+      <div class="ingest-compact-bar">
+        <div class="ingest-compact-left">
+          <button
+            id="btn-toggle-ingest"
+            class="btn btn-primary btn-sm ingest-toggle-btn"
+            type="button"
+            aria-expanded="false"
+            aria-controls="ingest-drawer"
+          >
+            <span>+ Upload / Add Clip</span>
+            <span class="chevron" aria-hidden="true">▾</span>
+          </button>
+
+          <label class="toggle-inline compact-watch-toggle">
+            <input id="chk-watcher" type="checkbox" />
+            <span><strong>Auto-Watch</strong></span>
+          </label>
+          <span id="watcher-path-label" class="muted watcher-compact-path">No folder set</span>
         </div>
 
-        <div class="ingest-options">
-          <div class="field">
-            <label for="inp-focus">Optional Coaching Focus / Question</label>
-            <input
-              id="inp-focus"
-              type="text"
-              placeholder='e.g. "Why did I lose the gunfight at the end?" or "Focus on my cover & shield timing"'
-            />
-          </div>
-
-          <div class="options-row">
-            <div class="field">
-              <label for="sel-discord">Auto-Post Result to Discord</label>
-              <select id="sel-discord">
-                <option value="solo">Solo (Private)</option>
-                <option value="primary">Brothers</option>
-                <option value="off" selected>Off (Review Here First)</option>
-              </select>
-            </div>
-
-            <div class="field">
-              <label for="sel-processing">Video Processing</label>
-              <select id="sel-processing">
-                <option value="agentic" selected>Agentic Video (Best + up to 88% fewer tokens)</option>
-                <option value="static">Static 1 FPS (Quick short clips)</option>
-              </select>
-            </div>
-
-            <label class="toggle-inline" title="Downscale large clips to 720p before upload for faster processing">
-              <input id="chk-fast-720" type="checkbox" />
-              <span>Fast 720p Upload</span>
-            </label>
-          </div>
-
-          <div class="local-path-row">
-            <input
-              id="inp-local-path"
-              type="text"
-              placeholder="Or paste a local/USB file path directly (zero browser copy): /Volumes/XBOX/clip.mp4"
-            />
-            <button id="btn-analyze-path" class="btn btn-primary" type="button">Analyze Path</button>
-          </div>
+        <div class="ingest-compact-right">
+          <span id="compact-discord-badge" class="pill pill-muted">Discord: Off</span>
         </div>
       </div>
 
-      <!-- Active Job Progress Strip -->
+      <!-- Active Job Progress Strip (always visible while running, even when drawer is collapsed) -->
       <div id="job-strip" class="job-strip hidden">
         <span class="spinner"></span>
         <span id="job-stage">Uploading video…</span>
       </div>
 
-      <!-- Xbox OneDrive Auto-Watch Strip -->
-      <div class="watcher-bar">
-        <label class="toggle-inline">
-          <input id="chk-watcher" type="checkbox" />
-          <span><strong>Auto-Watch Xbox OneDrive / OBS Folder</strong></span>
-        </label>
-        <span id="watcher-path-label" class="muted">No folder configured yet — set Watch Folder in Settings</span>
+      <!-- Expandable Upload + Options Drawer -->
+      <div id="ingest-drawer" class="ingest-drawer hidden">
+        <div class="ingest-grid">
+          <div id="drop-zone" class="drop-zone" tabindex="0">
+            <input id="file-input" type="file" accept="video/mp4,video/quicktime,video/x-matroska,video/webm,.mp4,.mov,.mkv,.webm" class="hidden" />
+            <div class="drop-title">Drop an FPS clip or 60-min Xbox USB recording here</div>
+            <div class="drop-sub">or <strong>click to browse</strong> · MP4, MOV, MKV · auto-compresses huge &gt;1.5 GB files via ffmpeg</div>
+          </div>
+
+          <div class="ingest-options">
+            <div class="field">
+              <label for="inp-focus">Optional Coaching Focus / Question</label>
+              <input
+                id="inp-focus"
+                type="text"
+                placeholder='e.g. "Why did I lose the gunfight at the end?" or "Focus on my cover & shield timing"'
+              />
+            </div>
+
+            <div class="options-row">
+              <div class="field">
+                <label for="sel-discord">Auto-Post Result to Discord</label>
+                <select id="sel-discord">
+                  <option value="solo">Solo (Private)</option>
+                  <option value="primary">Brothers</option>
+                  <option value="off" selected>Off (Review Here First)</option>
+                </select>
+              </div>
+
+              <div class="field">
+                <label for="sel-processing">Video Processing</label>
+                <select id="sel-processing">
+                  <option value="agentic" selected>Agentic Video (Best + up to 88% fewer tokens)</option>
+                  <option value="static">Static 1 FPS (Quick short clips)</option>
+                </select>
+              </div>
+
+              <label class="toggle-inline" title="Downscale clips > 40 MB to 720p before upload (only needed on slow upload internet)">
+                <input id="chk-fast-720" type="checkbox" />
+                <span>Fast 720p Upload</span>
+              </label>
+            </div>
+
+            <div class="local-path-row">
+              <input
+                id="inp-local-path"
+                type="text"
+                placeholder="Or paste a local/USB file path directly (zero browser copy): /Volumes/XBOX/clip.mp4"
+              />
+              <button id="btn-analyze-path" class="btn btn-primary" type="button">Analyze Path</button>
+            </div>
+          </div>
+        </div>
       </div>
     </section>
 
-    <!-- Main Split Workspace -->
-    <main class="workspace">
-      <!-- Left: Review History & Habit Tracker -->
-      <aside class="sidebar">
-        <section class="panel habits-panel">
-          <div class="panel-head">
-            <h2>Cross-Match Habits</h2>
-            <span id="habit-count" class="muted">0 runs</span>
-          </div>
-          <div id="habits-body" class="habits-body">
-            <p class="muted">Review a couple of clips and recurring patterns (e.g. wide peeks, open reloads, strong flanks) will show up here.</p>
-          </div>
-        </section>
-
-        <section class="panel history-panel">
-          <div class="panel-head">
-            <h2>Reviewed Runs</h2>
-          </div>
-          <div id="review-list" class="review-list">
-            <p class="muted">No reviewed videos yet.</p>
-          </div>
-        </section>
-      </aside>
-
-      <!-- Right: Active VOD Player + Timestamped Coaching Breakdown + Follow-up Q&A -->
-      <section class="panel review-stage">
-        <div id="empty-stage" class="empty-stage">
-          <div class="empty-icon">🎯</div>
-          <h2>Drop Your First FPS Clip</h2>
-          <p>
-            Works with <strong>Marathon, Destiny 2, Apex, CoD, THE FINALS</strong>, or any shooter —
-            30–60s Xbox Share clips (via OneDrive auto-watch) and <strong>60-minute Xbox USB recordings</strong>.
-            Gemini 4 Agentic Video dynamically zooms in on every gunfight, extracts annotated freeze-frames,
-            and lets you ask follow-up questions.
-          </p>
+    <!-- HERO SECTION: Performance Trends & Cross-Match Habits -->
+    <section class="panel trends-hero" aria-label="Performance Trends">
+      <div class="trends-head">
+        <div class="trends-title-group">
+          <h2>Performance Trends</h2>
+          <span id="trend-badge" class="trend-badge trend-steady">Building Baseline</span>
         </div>
 
-        <div id="active-review" class="active-review hidden">
-          <div class="review-header">
-            <div>
-              <div class="title-row">
-                <span id="rev-grade" class="grade-badge">B+</span>
-                <h2 id="rev-title">Run Title</h2>
-              </div>
-              <div id="rev-meta" class="rev-meta"></div>
-            </div>
-            <div class="inline-actions">
-              <button id="btn-post-discord" class="btn btn-primary" type="button">Post Breakdown to Discord</button>
-              <button id="btn-delete-review" class="btn btn-ghost btn-sm" type="button">Delete</button>
-            </div>
+        <div class="trends-controls">
+          <div id="game-filter-pills" class="game-pills" role="group" aria-label="Filter by game">
+            <button type="button" class="filter-pill active" data-game="all">All Games</button>
           </div>
-
-          <div class="player-grid">
-            <div class="video-box">
-              <video id="vod-player" controls preload="metadata"></video>
-              <div class="video-caption">Click any timestamp card below to jump straight to that moment</div>
-            </div>
-
-            <div class="summary-box">
-              <p id="rev-summary" class="rev-summary"></p>
-              <div class="bullets-grid">
-                <div class="bullet-col good-col">
-                  <h3>What Worked</h3>
-                  <ul id="rev-strengths"></ul>
-                </div>
-                <div class="bullet-col fix-col">
-                  <h3>Top Fixes</h3>
-                  <ul id="rev-fixes"></ul>
-                </div>
-              </div>
-              <div id="rev-tags" class="tag-row"></div>
-            </div>
-          </div>
-
-          <!-- Timestamped Moments -->
-          <div class="section-label">KEY MOMENTS &amp; ANNOTATED FREEZE-FRAMES</div>
-          <div id="moments-grid" class="moments-grid"></div>
-
-          <!-- Follow-up Q&A on this Video -->
-          <div class="section-label">FOLLOW-UP COACH Q&amp;A (REMEMBERS THIS ENTIRE VIDEO)</div>
-          <div id="followup-list" class="followup-list"></div>
-          <form id="followup-form" class="followup-form">
-            <input
-              id="inp-followup"
-              type="text"
-              placeholder='Ask about any moment, e.g. "At 00:18, should I have rotated left instead of challenging?"'
-              autocomplete="off"
-            />
-            <button id="btn-send-followup" class="btn btn-primary" type="submit">Ask Coach</button>
-          </form>
+          <select id="sel-trend-window" class="window-select" aria-label="Trend window">
+            <option value="10" selected>Last 10 Runs</option>
+            <option value="25">Last 25 Runs</option>
+            <option value="all">All Runs</option>
+          </select>
         </div>
-      </section>
-    </main>
+      </div>
+
+      <div class="trends-grid">
+        <!-- Left: Grade Trajectory Chart -->
+        <div class="trend-card chart-card">
+          <div class="kpi-strip">
+            <div class="kpi">
+              <span class="kpi-label">Latest</span>
+              <strong id="kpi-latest" class="kpi-val">—</strong>
+            </div>
+            <div class="kpi">
+              <span class="kpi-label">Window Avg</span>
+              <strong id="kpi-avg" class="kpi-val">—</strong>
+            </div>
+            <div class="kpi">
+              <span class="kpi-label">Best</span>
+              <strong id="kpi-best" class="kpi-val">—</strong>
+            </div>
+            <div class="kpi">
+              <span class="kpi-label">Momentum</span>
+              <strong id="kpi-delta" class="kpi-val">—</strong>
+            </div>
+          </div>
+
+          <div class="chart-stage" id="chart-stage">
+            <svg id="grade-chart" class="grade-chart" viewBox="0 0 640 215" role="img" aria-label="Grade trend chart over recent runs"></svg>
+            <div id="chart-tooltip" class="chart-tooltip hidden"></div>
+          </div>
+          <div class="chart-footnote">
+            <span>Solid lime: per-run grade · Dashed blue: trend slope</span>
+            <span>Click any dot to jump to that clip below</span>
+          </div>
+        </div>
+
+        <!-- Right: Habit Radar & Next-Match Focus -->
+        <div class="trend-card habits-card">
+          <div class="focus-callout" id="next-match-focus">
+            <div class="focus-kicker">#1 FOCUS FOR YOUR NEXT MATCH</div>
+            <div id="focus-text" class="focus-text">Review a couple of clips to surface your top recurring habit.</div>
+          </div>
+
+          <div class="radar-section">
+            <div class="radar-head">
+              <span>Mistake Categories (Recent vs. Prior)</span>
+              <span id="habit-count" class="muted">0 runs</span>
+            </div>
+            <div id="mistake-bars" class="mistake-bars"></div>
+          </div>
+
+          <div class="radar-section">
+            <div class="radar-head">
+              <span>Top Recurring Habit Tags</span>
+            </div>
+            <div id="habit-tags-row" class="habit-pill-row"></div>
+          </div>
+
+          <div class="briefing-section">
+            <button id="btn-coach-briefing" class="btn btn-secondary btn-sm briefing-btn" type="button">
+              ✨ Generate Coach Briefing (Last 10 Runs)
+            </button>
+            <div id="briefing-box" class="briefing-box hidden"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- LOWER SECTION: Individual Clip Breakdowns (Left TOC Sidebar + Main VOD Player) -->
+    <section class="breakdowns-section" id="breakdowns-section" aria-label="Individual Clip Breakdowns">
+      <div class="section-banner">
+        <h2>Individual Clip Breakdowns</h2>
+        <span id="breakdown-scope-note" class="muted">Showing all games</span>
+      </div>
+
+      <main class="workspace">
+        <!-- Left: Table of Contents (Latest 5 upfront + Older Runs collapsed) -->
+        <aside class="sidebar">
+          <section class="panel toc-panel">
+            <div class="panel-head">
+              <h2>Reviewed Runs</h2>
+              <span id="toc-count" class="muted">0</span>
+            </div>
+
+            <div class="toc-search-wrap">
+              <input
+                id="inp-run-filter"
+                type="text"
+                placeholder="Filter by title, game, or tag…"
+                autocomplete="off"
+              />
+            </div>
+
+            <div id="review-list-recent" class="review-list">
+              <p class="muted">No reviewed videos yet.</p>
+            </div>
+
+            <details id="older-runs-details" class="older-runs hidden">
+              <summary id="older-runs-summary">Older Runs (0)</summary>
+              <div id="review-list-older" class="review-list review-list-older"></div>
+            </details>
+          </section>
+        </aside>
+
+        <!-- Right: Active VOD Player + Timestamped Coaching Breakdown + Follow-up Q&A -->
+        <section class="panel review-stage">
+          <div id="empty-stage" class="empty-stage">
+            <div class="empty-icon">🎯</div>
+            <h2>Drop Your First FPS Clip</h2>
+            <p>
+              Click <strong>+ Upload / Add Clip</strong> above (or drag any video onto this window). Works with
+              <strong>Marathon, Destiny 2, Apex, CoD, THE FINALS</strong>, or any shooter — 30–60s Xbox Share clips
+              (via OneDrive auto-watch) and <strong>60-minute Xbox USB recordings</strong>.
+            </p>
+          </div>
+
+          <div id="active-review" class="active-review hidden">
+            <div class="review-header">
+              <div>
+                <div class="title-row">
+                  <span id="rev-grade" class="grade-badge">B+</span>
+                  <h2 id="rev-title">Run Title</h2>
+                </div>
+                <div id="rev-meta" class="rev-meta"></div>
+              </div>
+              <div class="inline-actions">
+                <button id="btn-post-discord" class="btn btn-primary" type="button">Post Breakdown to Discord</button>
+                <button id="btn-delete-review" class="btn btn-ghost btn-sm" type="button">Delete</button>
+              </div>
+            </div>
+
+            <div class="player-grid">
+              <div class="video-box">
+                <video id="vod-player" controls preload="metadata"></video>
+                <div class="video-caption">Click any timestamp card below to jump straight to that moment</div>
+              </div>
+
+              <div class="summary-box">
+                <p id="rev-summary" class="rev-summary"></p>
+                <div class="bullets-grid">
+                  <div class="bullet-col good-col">
+                    <h3>What Worked</h3>
+                    <ul id="rev-strengths"></ul>
+                  </div>
+                  <div class="bullet-col fix-col">
+                    <h3>Top Fixes</h3>
+                    <ul id="rev-fixes"></ul>
+                  </div>
+                </div>
+                <div id="rev-tags" class="tag-row"></div>
+              </div>
+            </div>
+
+            <!-- Timestamped Coaching Moments with Annotated Keyframes -->
+            <div class="section-label">KEY MOMENTS &amp; ANNOTATED FREEZE-FRAMES (CLICK TO JUMP)</div>
+            <div id="moments-grid" class="moments-grid"></div>
+
+            <!-- Follow-up Q&A on this Video -->
+            <div class="section-label">FOLLOW-UP COACH Q&amp;A (REMEMBERS THIS ENTIRE VIDEO)</div>
+            <div id="followup-list" class="followup-list"></div>
+            <form id="followup-form" class="followup-form">
+              <input
+                id="inp-followup"
+                type="text"
+                placeholder='Ask about any moment, e.g. "At 00:18, should I have rotated left instead of challenging?"'
+                autocomplete="off"
+              />
+              <button id="btn-send-followup" class="btn btn-primary" type="submit">Ask Coach</button>
+            </form>
+          </div>
+        </section>
+      </main>
+    </section>
   </div>
 
   <!-- Settings Modal -->

@@ -113,6 +113,8 @@ def load_env_file() -> Dict[str, str]:
         "DEFAULT_MODEL",
         "DEFAULT_THINKING",
         "WATCH_FOLDER",
+        "AUTO_WATCH",
+        "AUTO_WATCH_DISCORD",
         "PLAYER_NAME",
         "PORT",
     ):
@@ -151,6 +153,8 @@ def save_env_values(updates: Dict[str, str]) -> Dict[str, str]:
         f"DEFAULT_MODEL={existing.get('DEFAULT_MODEL', 'gemini-4-hydrogen')}",
         f"DEFAULT_THINKING={existing.get('DEFAULT_THINKING', 'high')}",
         f"WATCH_FOLDER={existing.get('WATCH_FOLDER', '')}",
+        f"AUTO_WATCH={existing.get('AUTO_WATCH', 'true')}",
+        f"AUTO_WATCH_DISCORD={existing.get('AUTO_WATCH_DISCORD', 'solo')}",
         f"PLAYER_NAME={existing.get('PLAYER_NAME', '')}",
         f"PORT={existing.get('PORT', '8766')}",
         "",
@@ -190,6 +194,48 @@ def upsert_review(review: Dict[str, Any]) -> None:
     else:
         reviews.insert(0, review)
     save_reviews(reviews[:60])
+
+
+GRADE_ORDER = [
+    "F", "D-", "D", "D+", "C-", "C", "C+", "B-", "B", "B+", "A-", "A", "A+",
+]
+GRADE_SCORE_MAP = {g: idx for idx, g in enumerate(GRADE_ORDER)}
+
+
+def grade_to_score(grade: Any) -> Optional[int]:
+    if not grade:
+        return None
+    g = str(grade).strip().upper()
+    return GRADE_SCORE_MAP.get(g)
+
+
+def detect_game_name(file_name: str = "", title: str = "") -> str:
+    hay = f"{file_name} {title}".lower()
+    checks = [
+        ("Marathon", ("marathon",)),
+        ("Apex Legends", ("apex legends", "apex")),
+        ("Destiny 2", ("destiny 2", "destiny")),
+        ("Call of Duty", ("call of duty", "warzone", "black ops", "modern warfare", "cod")),
+        ("THE FINALS", ("the finals",)),
+        ("Halo", ("halo",)),
+        ("Fortnite", ("fortnite",)),
+        ("Battlefield", ("battlefield",)),
+        ("Valorant", ("valorant",)),
+        ("Counter-Strike", ("counter-strike", "cs2", "csgo")),
+        ("Overwatch", ("overwatch",)),
+    ]
+    for label, needles in checks:
+        if any(n in hay for n in needles):
+            return label
+    return "Other FPS"
+
+
+def enrich_review(review: Dict[str, Any]) -> Dict[str, Any]:
+    out = dict(review)
+    if not out.get("game"):
+        out["game"] = detect_game_name(str(out.get("fileName") or ""), str(out.get("title") or ""))
+    out["gradeScore"] = grade_to_score(out.get("grade"))
+    return out
 
 
 def compute_habit_summary() -> Dict[str, Any]:
@@ -614,6 +660,105 @@ def run_gemini_video_review(
     }
 
 
+def run_coach_briefing_sync(
+    api_key: str,
+    model: str,
+    reviews: List[Dict[str, Any]],
+    game_filter: str = "all",
+) -> Dict[str, Any]:
+    if not api_key:
+        return {"ok": False, "error": "No Gemini API key configured."}
+    if not reviews:
+        return {"ok": False, "error": "No reviewed clips available yet."}
+
+    compact_runs = []
+    # Chronological oldest -> newest so Gemini sees trajectory clearly
+    for idx, r in enumerate(reversed(reviews), 1):
+        mistakes = [
+            f"{m.get('category', 'General')}: {m.get('headline', '')}"
+            for m in (r.get("moments") or [])
+            if m.get("severity") == "mistake"
+        ][:4]
+        compact_runs.append({
+            "run": idx,
+            "date": r.get("createdAt", ""),
+            "game": r.get("game", ""),
+            "grade": r.get("grade", ""),
+            "title": r.get("title", ""),
+            "strengths": (r.get("strengths") or [])[:3],
+            "top_fixes": (r.get("topFixes") or [])[:3],
+            "habit_tags": (r.get("habitTags") or [])[:5],
+            "mistakes": mistakes,
+        })
+
+    scope_label = "all FPS games" if game_filter == "all" else game_filter
+    system_inst = (
+        "You are an elite FPS performance coach reviewing a player's recent clip history in chronological order "
+        "(run 1 = oldest, last run = most recent). Identify whether they are improving or slipping, what habits "
+        "are getting better, what is still getting them killed, and give ONE sharp drill for their very next match. "
+        "Return ONLY a single JSON object with keys: "
+        '{"trend": "improving|steady|slumping", "verdict": "1-2 crisp sentences", '
+        '"improving": ["bullet 1", "bullet 2"], "watch_out": ["bullet 1", "bullet 2"], '
+        '"next_match_drill": "One specific, actionable cue for next match"}'
+    )
+    user_text = (
+        f"Analyze these {len(compact_runs)} recent runs ({scope_label}) in chronological order:\n"
+        + json.dumps(compact_runs, indent=2)
+    )
+    body: Dict[str, Any] = {
+        "model": model or "gemini-4-hydrogen",
+        "system_instruction": system_inst,
+        "input": [{"type": "user_input", "content": [{"type": "text", "text": user_text}]}],
+        "generation_config": {"thinking_level": "low"},
+    }
+    req = urllib.request.Request(
+        INTERACTIONS_URL,
+        data=json.dumps(body).encode("utf-8"),
+        headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=45) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as err:
+        raw = err.read().decode("utf-8", errors="ignore")
+        return {"ok": False, "error": f"Gemini API HTTP {err.code}: {raw[:300]}"}
+    except Exception as exc:
+        return {"ok": False, "error": f"Briefing failed: {exc}"}
+
+    raw_text, _ = extract_interaction_text(data)
+    cleaned = raw_text.strip()
+    fence = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", cleaned, flags=re.DOTALL)
+    candidate = fence.group(1) if fence else cleaned
+    if not candidate.startswith("{"):
+        a, b = candidate.find("{"), candidate.rfind("}")
+        if a != -1 and b > a:
+            candidate = candidate[a : b + 1]
+    try:
+        parsed = json.loads(candidate)
+        if isinstance(parsed, dict) and parsed.get("verdict"):
+            return {
+                "ok": True,
+                "trend": str(parsed.get("trend") or "steady").lower(),
+                "verdict": str(parsed.get("verdict") or "").strip(),
+                "improving": [str(x) for x in (parsed.get("improving") or [])][:3],
+                "watchOut": [str(x) for x in (parsed.get("watch_out") or [])][:3],
+                "nextMatchDrill": str(parsed.get("next_match_drill") or "").strip(),
+                "runsAnalyzed": len(compact_runs),
+            }
+    except json.JSONDecodeError:
+        pass
+    return {
+        "ok": True,
+        "trend": "steady",
+        "verdict": raw_text.strip() or "No briefing generated.",
+        "improving": [],
+        "watchOut": [],
+        "nextMatchDrill": "",
+        "runsAnalyzed": len(compact_runs),
+    }
+
+
 def run_gemini_followup(
     api_key: str,
     model: str,
@@ -860,6 +1005,7 @@ def start_analysis_job(
                 "id": review_id,
                 "createdAt": time.strftime("%Y-%m-%d %H:%M"),
                 "fileName": original_name,
+                "game": detect_game_name(original_name, parsed.get("title", "")),
                 "videoPath": str(video_path),
                 "durationSeconds": round(duration, 1),
                 "sizeMb": size_mb,
@@ -1271,12 +1417,20 @@ class MarathonCoachServer:
                 payload = json.loads(body.decode("utf-8") or "{}")
             except json.JSONDecodeError:
                 return json_response(400, {"ok": False, "error": "Invalid JSON"})
+            enabled = bool(payload.get("enabled", False))
+            channel = str(payload.get("discordChannel") or "solo")
+            model = str(payload.get("model") or "gemini-4-hydrogen")
+            thinking = str(payload.get("thinking") or "high")
             self.watcher.configure(
-                enabled=bool(payload.get("enabled", False)),
-                channel=str(payload.get("discordChannel") or "solo"),
-                model=str(payload.get("model") or "gemini-4-hydrogen"),
-                thinking=str(payload.get("thinking") or "high"),
+                enabled=enabled,
+                channel=channel,
+                model=model,
+                thinking=thinking,
             )
+            save_env_values({
+                "AUTO_WATCH": "true" if enabled else "false",
+                "AUTO_WATCH_DISCORD": channel,
+            })
             return json_response(200, {"ok": True, "enabled": self.watcher.enabled})
 
         if path == "/api/analyze-local" and method == "POST":
@@ -1316,7 +1470,35 @@ class MarathonCoachServer:
             return json_response(200, {"ok": True, "job": job})
 
         if path == "/api/reviews" and method == "GET":
-            return json_response(200, {"reviews": load_reviews(), "habits": compute_habit_summary()})
+            enriched = [enrich_review(r) for r in load_reviews()]
+            games = sorted({str(r.get("game") or "Other FPS") for r in enriched})
+            return json_response(
+                200,
+                {"reviews": enriched, "habits": compute_habit_summary(), "games": games},
+            )
+
+        if path == "/api/coach-briefing" and method == "POST":
+            try:
+                payload = json.loads(body.decode("utf-8") or "{}")
+            except json.JSONDecodeError:
+                return json_response(400, {"ok": False, "error": "Invalid JSON"})
+            game_filter = str(payload.get("game") or "all")
+            limit = max(2, min(25, int(payload.get("limit") or 10)))
+            enriched = [enrich_review(r) for r in load_reviews()]
+            if game_filter != "all":
+                enriched = [r for r in enriched if r.get("game") == game_filter]
+            subset = enriched[:limit]
+            env = load_env_file()
+            loop = asyncio.get_running_loop()
+            res = await loop.run_in_executor(
+                None,
+                run_coach_briefing_sync,
+                env.get("GEMINI_API_KEY", ""),
+                str(payload.get("model") or env.get("DEFAULT_MODEL") or "gemini-4-hydrogen"),
+                subset,
+                game_filter,
+            )
+            return json_response(200 if res.get("ok") else 400, res)
 
         if path.startswith("/api/reviews/") and method == "DELETE":
             rid = path.split("/api/reviews/", 1)[1]
@@ -1410,11 +1592,25 @@ async def main() -> None:
     port = int(env.get("PORT") or "8766")
 
     watcher = FolderWatcher()
+    watch_folder = os.path.expanduser(env.get("WATCH_FOLDER", "").strip())
+    auto_watch_enabled = env.get("AUTO_WATCH", "true").strip().lower() != "false"
+    if watch_folder and Path(watch_folder).is_dir() and auto_watch_enabled:
+        watcher.configure(
+            enabled=True,
+            channel=env.get("AUTO_WATCH_DISCORD") or "solo",
+            model=env.get("DEFAULT_MODEL") or "gemini-4-hydrogen",
+            thinking=env.get("DEFAULT_THINKING") or "high",
+        )
+
     app = MarathonCoachServer(watcher)
     server = await asyncio.start_server(app.handle_client, "127.0.0.1", port)
 
     print(f"\n  FPS AI Coach running at:            http://127.0.0.1:{port}")
     print(f"  ffmpeg keyframes & compression:     {'ready (' + FFMPEG_BIN + ')' if FFMPEG_BIN else 'not found'}")
+    if watcher.enabled:
+        print(f"  Auto-Watch OneDrive folder:         active ({len(watcher.seen_files)} existing clips skipped)")
+    else:
+        print("  Auto-Watch OneDrive folder:         off")
     print("  Press Ctrl+C to stop.\n", flush=True)
 
     stop_event = asyncio.Event()

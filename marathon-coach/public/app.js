@@ -1,13 +1,15 @@
 /**
- * Marathon AI Video Coach — Frontend
+ * FPS AI Coach — Trends-First Coaching Dashboard & VOD Breakdown Frontend
  *
- * - Upload MP4/MOV/MKV clips or paste a local/USB path (zero copy for 60-min Xbox USB VODs)
- * - Polls background Gemini 4 Agentic Video analysis jobs cleanly
- * - Draws tactical callout boxes onto extracted ffmpeg keyframes
- * - Clickable timestamp cards jump the HTML5 <video> player straight to that second
- * - Follow-up Coach Q&A via Interactions API previous_interaction_id
- * - Cross-match Habit Tracker & One-Click / Auto Discord posting (Brothers or Solo)
+ * - Collapsible upload & Auto-Watch bar (starts collapsed for maximum vertical space)
+ * - Hero Performance Trends dashboard: interactive Grade Trend SVG chart with regression
+ *   slope, Game filter pills, Habit Radar with mistake delta arrows, and 1-click Coach Briefing
+ * - Managed Reviewed Runs Table of Contents sidebar (latest 5 upfront, older runs collapsible)
+ * - Flicker-free HTML5 VOD player with clickable annotated keyframes & Follow-up Coach Q&A
  */
+
+const GRADE_ORDER = ['F', 'D-', 'D', 'D+', 'C-', 'C', 'C+', 'B-', 'B', 'B+', 'A-', 'A', 'A+'];
+const RECENT_VISIBLE_LIMIT = 5;
 
 const el = {
   pillApi: document.getElementById('pill-api'),
@@ -28,6 +30,10 @@ const el = {
   inpDiscord1: document.getElementById('inp-discord1'),
   inpDiscord2: document.getElementById('inp-discord2'),
 
+  // Collapsible Ingest Bar
+  btnToggleIngest: document.getElementById('btn-toggle-ingest'),
+  ingestDrawer: document.getElementById('ingest-drawer'),
+  compactDiscordBadge: document.getElementById('compact-discord-badge'),
   dropZone: document.getElementById('drop-zone'),
   fileInput: document.getElementById('file-input'),
   inpFocus: document.getElementById('inp-focus'),
@@ -41,10 +47,35 @@ const el = {
   chkWatcher: document.getElementById('chk-watcher'),
   watcherPathLabel: document.getElementById('watcher-path-label'),
 
+  // Trends Hero
+  trendBadge: document.getElementById('trend-badge'),
+  gameFilterPills: document.getElementById('game-filter-pills'),
+  selTrendWindow: document.getElementById('sel-trend-window'),
+  kpiLatest: document.getElementById('kpi-latest'),
+  kpiAvg: document.getElementById('kpi-avg'),
+  kpiBest: document.getElementById('kpi-best'),
+  kpiDelta: document.getElementById('kpi-delta'),
+  chartStage: document.getElementById('chart-stage'),
+  gradeChart: document.getElementById('grade-chart'),
+  chartTooltip: document.getElementById('chart-tooltip'),
+  focusText: document.getElementById('focus-text'),
   habitCount: document.getElementById('habit-count'),
-  habitsBody: document.getElementById('habits-body'),
-  reviewList: document.getElementById('review-list'),
+  mistakeBars: document.getElementById('mistake-bars'),
+  habitTagsRow: document.getElementById('habit-tags-row'),
+  btnCoachBriefing: document.getElementById('btn-coach-briefing'),
+  briefingBox: document.getElementById('briefing-box'),
 
+  // Breakdowns & TOC Sidebar
+  breakdownsSection: document.getElementById('breakdowns-section'),
+  breakdownScopeNote: document.getElementById('breakdown-scope-note'),
+  tocCount: document.getElementById('toc-count'),
+  inpRunFilter: document.getElementById('inp-run-filter'),
+  reviewListRecent: document.getElementById('review-list-recent'),
+  olderRunsDetails: document.getElementById('older-runs-details'),
+  olderRunsSummary: document.getElementById('older-runs-summary'),
+  reviewListOlder: document.getElementById('review-list-older'),
+
+  // Active Clip Stage
   emptyStage: document.getElementById('empty-stage'),
   activeReview: document.getElementById('active-review'),
   revGrade: document.getElementById('rev-grade'),
@@ -77,8 +108,12 @@ const state = {
     primary: { label: 'Brothers', configured: false, masked: '' },
     solo: { label: 'Solo', configured: false, masked: '' },
   },
+  ingestOpen: false,
+  gameFilter: 'all',
+  trendWindow: '10',
+  runSearch: '',
+  games: [],
   reviews: [],
-  habits: null,
   activeReviewId: null,
   activeAnnotatedLeadFrame: null,
   activeJobId: null,
@@ -98,6 +133,32 @@ function fmtDuration(sec) {
   const m = Math.floor(s / 60);
   const r = s % 60;
   return `${m}:${String(r).padStart(2, '0')}`;
+}
+
+function gradeToScore(grade) {
+  if (!grade) return null;
+  const idx = GRADE_ORDER.indexOf(String(grade).trim().toUpperCase());
+  return idx >= 0 ? idx : null;
+}
+
+function scoreToGrade(score) {
+  if (score === null || score === undefined || Number.isNaN(score)) return '—';
+  const idx = Math.max(0, Math.min(GRADE_ORDER.length - 1, Math.round(score)));
+  return GRADE_ORDER[idx];
+}
+
+function gradeColor(score) {
+  if (score === null || score === undefined) return '#8b9bb4';
+  if (score >= 10) return '#34d399'; // A- to A+
+  if (score >= 7) return '#c8ff00';  // B- to B+
+  if (score >= 4) return '#fbbf24';  // C- to C+
+  return '#fb7185';                  // D/F
+}
+
+function setIngestOpen(open) {
+  state.ingestOpen = Boolean(open);
+  el.ingestDrawer.classList.toggle('hidden', !state.ingestOpen);
+  el.btnToggleIngest.setAttribute('aria-expanded', String(state.ingestOpen));
 }
 
 // ---------------------------------------------------------------------------
@@ -163,7 +224,7 @@ async function annotateFrameUrl(url, callout) {
 }
 
 // ---------------------------------------------------------------------------
-// API Calls & Polling
+// Config & Status Sync
 // ---------------------------------------------------------------------------
 
 async function loadConfig() {
@@ -199,14 +260,26 @@ function syncDiscordSelect() {
   el.selDiscord.options[0].text = ch2.configured ? `${ch2.label} ✓` : `${ch2.label} (Set in Settings)`;
   el.selDiscord.options[1].text = ch1.configured ? `${ch1.label} ✓` : `${ch1.label} (Set in Settings)`;
   el.selDiscord.value = state.discordChannel;
+
+  if (state.discordChannel === 'solo') {
+    setPill(el.compactDiscordBadge, `Discord: ${ch2.label}`, ch2.configured ? 'ok' : 'warn');
+  } else if (state.discordChannel === 'primary') {
+    setPill(el.compactDiscordBadge, `Discord: ${ch1.label}`, ch1.configured ? 'ok' : 'warn');
+  } else {
+    setPill(el.compactDiscordBadge, 'Discord: Manual', 'muted');
+  }
 }
 
 function syncWatcherUi() {
   el.chkWatcher.checked = state.watcherEnabled;
   if (state.watchFolder) {
-    el.watcherPathLabel.textContent = `Watching: ${state.watchFolder}`;
+    const parts = state.watchFolder.split('/').filter(Boolean);
+    const shortName = parts.slice(-2).join('/') || state.watchFolder;
+    el.watcherPathLabel.textContent = shortName;
+    el.watcherPathLabel.title = state.watchFolder;
   } else {
-    el.watcherPathLabel.textContent = 'No watch folder set — configure Xbox OneDrive folder in Settings';
+    el.watcherPathLabel.textContent = 'No watch folder set';
+    el.watcherPathLabel.title = '';
   }
   setPill(
     el.pillWatcher,
@@ -214,6 +287,391 @@ function syncWatcherUi() {
     state.watcherEnabled ? 'ok' : 'muted'
   );
 }
+
+// ---------------------------------------------------------------------------
+// Data Filtering & Performance Trends Hero
+// ---------------------------------------------------------------------------
+
+function getGameFilteredReviews() {
+  if (state.gameFilter === 'all') return state.reviews;
+  return state.reviews.filter((r) => (r.game || 'Other FPS') === state.gameFilter);
+}
+
+function getWindowedReviews() {
+  const filtered = getGameFilteredReviews();
+  if (state.trendWindow === 'all') return filtered;
+  const n = Number(state.trendWindow) || 10;
+  return filtered.slice(0, n);
+}
+
+function renderGameFilterPills() {
+  const games = state.games || [];
+  if (state.gameFilter !== 'all' && !games.includes(state.gameFilter)) {
+    state.gameFilter = 'all';
+  }
+  el.gameFilterPills.innerHTML = '';
+
+  const allBtn = document.createElement('button');
+  allBtn.type = 'button';
+  allBtn.className = `filter-pill ${state.gameFilter === 'all' ? 'active' : ''}`;
+  allBtn.textContent = `All Games (${state.reviews.length})`;
+  allBtn.addEventListener('click', () => {
+    state.gameFilter = 'all';
+    onScopeChanged();
+  });
+  el.gameFilterPills.appendChild(allBtn);
+
+  for (const g of games) {
+    const count = state.reviews.filter((r) => (r.game || 'Other FPS') === g).length;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `filter-pill ${state.gameFilter === g ? 'active' : ''}`;
+    btn.textContent = `${g} (${count})`;
+    btn.addEventListener('click', () => {
+      state.gameFilter = g;
+      onScopeChanged();
+    });
+    el.gameFilterPills.appendChild(btn);
+  }
+}
+
+function onScopeChanged() {
+  el.briefingBox.classList.add('hidden');
+  renderGameFilterPills();
+  renderTrendsHero();
+  renderReviewList();
+  el.breakdownScopeNote.textContent =
+    state.gameFilter === 'all' ? 'Showing all games' : `Filtered to ${state.gameFilter}`;
+}
+
+function renderTrendsHero() {
+  const windowedNewestFirst = getWindowedReviews();
+  // Chronological oldest -> newest for trend chart & momentum calculations
+  const chrono = [...windowedNewestFirst].reverse();
+  const scored = chrono
+    .map((r, idx) => ({
+      review: r,
+      idx,
+      score: r.gradeScore !== undefined && r.gradeScore !== null ? Number(r.gradeScore) : gradeToScore(r.grade),
+    }))
+    .filter((d) => d.score !== null);
+
+  el.habitCount.textContent = `${windowedNewestFirst.length} run${windowedNewestFirst.length === 1 ? '' : 's'}`;
+  const btnScope = state.trendWindow === 'all' ? 'All Runs' : `Last ${state.trendWindow} Runs`;
+  el.btnCoachBriefing.textContent = `✨ Generate Coach Briefing (${btnScope})`;
+  el.btnCoachBriefing.disabled = windowedNewestFirst.length < 2;
+
+  // KPIs & Momentum Badge
+  if (scored.length === 0) {
+    el.kpiLatest.textContent = '—';
+    el.kpiAvg.textContent = '—';
+    el.kpiBest.textContent = '—';
+    el.kpiDelta.textContent = '—';
+    el.trendBadge.className = 'trend-badge trend-steady';
+    el.trendBadge.textContent = 'Drop clips to track trends';
+  } else {
+    const latest = scored[scored.length - 1];
+    const avg = scored.reduce((a, b) => a + b.score, 0) / scored.length;
+    const best = Math.max(...scored.map((d) => d.score));
+
+    el.kpiLatest.textContent = latest.review.grade || scoreToGrade(latest.score);
+    el.kpiLatest.style.color = gradeColor(latest.score);
+    el.kpiAvg.textContent = scoreToGrade(avg);
+    el.kpiAvg.style.color = gradeColor(avg);
+    el.kpiBest.textContent = scoreToGrade(best);
+    el.kpiBest.style.color = gradeColor(best);
+
+    if (scored.length >= 2) {
+      const split = Math.max(1, Math.floor(scored.length / 2));
+      const earlier = scored.slice(0, split);
+      const recent = scored.slice(split);
+      const prevAvg = earlier.reduce((a, b) => a + b.score, 0) / earlier.length;
+      const recAvg = recent.reduce((a, b) => a + b.score, 0) / recent.length;
+      const diff = recAvg - prevAvg; // in grade steps (3 steps = 1 full letter grade)
+      const letterDiff = diff / 3;
+      const sign = letterDiff >= 0 ? '+' : '';
+
+      if (diff >= 0.45) {
+        el.kpiDelta.textContent = `▲ ${sign}${letterDiff.toFixed(1)}`;
+        el.kpiDelta.style.color = '#34d399';
+        el.trendBadge.className = 'trend-badge trend-up';
+        el.trendBadge.textContent = `▲ Improving (${scoreToGrade(prevAvg)} → ${scoreToGrade(recAvg)})`;
+      } else if (diff <= -0.45) {
+        el.kpiDelta.textContent = `▼ ${letterDiff.toFixed(1)}`;
+        el.kpiDelta.style.color = '#fb7185';
+        el.trendBadge.className = 'trend-badge trend-down';
+        el.trendBadge.textContent = `▼ Slumping (${scoreToGrade(prevAvg)} → ${scoreToGrade(recAvg)})`;
+      } else {
+        el.kpiDelta.textContent = '→ Flat';
+        el.kpiDelta.style.color = '#fbbf24';
+        el.trendBadge.className = 'trend-badge trend-steady';
+        el.trendBadge.textContent = `→ Holding Steady (~${scoreToGrade(avg)})`;
+      }
+    } else {
+      el.kpiDelta.textContent = '1 run';
+      el.kpiDelta.style.color = '#8b9bb4';
+      el.trendBadge.className = 'trend-badge trend-steady';
+      el.trendBadge.textContent = 'Baseline (1 run)';
+    }
+  }
+
+  renderGradeChart(scored);
+  renderHabitRadar(chrono);
+}
+
+function renderGradeChart(scored) {
+  const svg = el.gradeChart;
+  const W = 640;
+  const H = 215;
+  const padL = 34;
+  const padR = 18;
+  const padT = 18;
+  const padB = 28;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+
+  if (scored.length === 0) {
+    svg.innerHTML = `
+      <text x="${W / 2}" y="${H / 2}" text-anchor="middle" fill="#64748b" font-size="13">
+        Review 2+ clips to plot your grade trajectory over time
+      </text>
+    `;
+    return;
+  }
+
+  const xFor = (i) =>
+    scored.length === 1 ? padL + plotW / 2 : padL + (i / (scored.length - 1)) * plotW;
+  const yFor = (score) => padT + (1 - score / 12) * plotH;
+
+  // Horizontal gridlines for A (11), B (8), C (5), D (2)
+  const gridLevels = [
+    { label: 'A', score: 11 },
+    { label: 'B', score: 8 },
+    { label: 'C', score: 5 },
+    { label: 'D', score: 2 },
+  ];
+
+  let out = `
+    <defs>
+      <linearGradient id="limeArea" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#c8ff00" stop-opacity="0.24" />
+        <stop offset="100%" stop-color="#c8ff00" stop-opacity="0.0" />
+      </linearGradient>
+    </defs>
+  `;
+
+  for (const g of gridLevels) {
+    const y = yFor(g.score).toFixed(1);
+    out += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="#1f2937" stroke-dasharray="3 4" />`;
+    out += `<text x="${padL - 8}" y="${Number(y) + 4}" text-anchor="end" fill="#64748b" font-size="11" font-weight="700">${g.label}</text>`;
+  }
+
+  const pts = scored.map((d, i) => ({ x: xFor(i), y: yFor(d.score), ...d }));
+
+  // Area + Grade polyline
+  if (pts.length >= 2) {
+    const polyPts = pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+    const areaPath =
+      `M ${pts[0].x.toFixed(1)},${(padT + plotH).toFixed(1)} ` +
+      pts.map((p) => `L ${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ') +
+      ` L ${pts[pts.length - 1].x.toFixed(1)},${(padT + plotH).toFixed(1)} Z`;
+    out += `<path d="${areaPath}" fill="url(#limeArea)" />`;
+    out += `<polyline points="${polyPts}" fill="none" stroke="#c8ff00" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" />`;
+
+    // Linear regression trendline (least squares)
+    const n = pts.length;
+    let sumX = 0, sumY = 0, sumXY = 0, sumXX = 0;
+    for (let i = 0; i < n; i++) {
+      sumX += i;
+      sumY += pts[i].score;
+      sumXY += i * pts[i].score;
+      sumXX += i * i;
+    }
+    const denom = n * sumXX - sumX * sumX;
+    if (denom > 0) {
+      const slope = (n * sumXY - sumX * sumY) / denom;
+      const intercept = (sumY - slope * sumX) / n;
+      const yStart = yFor(Math.max(0, Math.min(12, intercept)));
+      const yEnd = yFor(Math.max(0, Math.min(12, intercept + slope * (n - 1))));
+      out += `<line x1="${pts[0].x.toFixed(1)}" y1="${yStart.toFixed(1)}" x2="${pts[n - 1].x.toFixed(1)}" y2="${yEnd.toFixed(1)}" stroke="#38bdf8" stroke-width="2" stroke-dasharray="6 5" opacity="0.8" />`;
+    }
+  }
+
+  // X-axis run labels (oldest -> newest)
+  const labelStep = pts.length <= 10 ? 1 : Math.ceil(pts.length / 8);
+  pts.forEach((p, i) => {
+    if (i % labelStep === 0 || i === pts.length - 1) {
+      const shortDate = (p.review.createdAt || '').slice(5, 10) || `#${i + 1}`;
+      out += `<text x="${p.x.toFixed(1)}" y="${H - 6}" text-anchor="middle" fill="#64748b" font-size="10.5">${escapeHtml(shortDate)}</text>`;
+    }
+  });
+
+  // Clickable Dots
+  pts.forEach((p, i) => {
+    const isActive = p.review.id === state.activeReviewId;
+    const col = gradeColor(p.score);
+    if (isActive) {
+      out += `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="10.5" fill="none" stroke="${col}" stroke-width="2" opacity="0.55" />`;
+    }
+    out += `<circle class="chart-dot" data-idx="${i}" cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${isActive ? 6.5 : 5.5}" fill="${col}" stroke="#080a0d" stroke-width="2" />`;
+  });
+
+  svg.innerHTML = out;
+
+  // Bind hover tooltip & click-to-jump
+  svg.querySelectorAll('.chart-dot').forEach((dot) => {
+    const idx = Number(dot.getAttribute('data-idx'));
+    const p = pts[idx];
+    dot.addEventListener('mouseenter', (ev) => {
+      el.chartTooltip.innerHTML = `
+        <strong>${escapeHtml(p.review.grade || '—')} · ${escapeHtml(p.review.title || p.review.fileName)}</strong><br/>
+        <span style="color:#94a3b8">${escapeHtml(p.review.game || 'FPS')} · ${escapeHtml(p.review.createdAt || '')}</span>
+      `;
+      el.chartTooltip.classList.remove('hidden');
+      const rect = el.chartStage.getBoundingClientRect();
+      const left = Math.min(rect.width - 230, Math.max(8, ev.clientX - rect.left + 12));
+      const top = Math.max(8, ev.clientY - rect.top - 52);
+      el.chartTooltip.style.left = `${left}px`;
+      el.chartTooltip.style.top = `${top}px`;
+    });
+    dot.addEventListener('mouseleave', () => {
+      el.chartTooltip.classList.add('hidden');
+    });
+    dot.addEventListener('click', () => {
+      jumpToReviewFromChart(p.review.id);
+    });
+  });
+}
+
+function renderHabitRadar(chronoReviews) {
+  if (!chronoReviews.length) {
+    el.focusText.textContent = 'Review a couple of clips to surface your top recurring habit.';
+    el.mistakeBars.innerHTML = '<span class="muted">No mistake breakdown yet.</span>';
+    el.habitTagsRow.innerHTML = '';
+    return;
+  }
+
+  // Split chronological list into earlier half vs recent half for mistake trend arrows
+  const split = Math.floor(chronoReviews.length / 2);
+  const earlier = chronoReviews.slice(0, split);
+  const recent = chronoReviews.slice(split);
+
+  const countCats = (arr) => {
+    const map = {};
+    for (const r of arr) {
+      for (const m of r.moments || []) {
+        if (m.severity === 'mistake' && m.category) {
+          map[m.category] = (map[m.category] || 0) + 1;
+        }
+      }
+    }
+    return map;
+  };
+
+  const totalCats = countCats(chronoReviews);
+  const earlyCats = countCats(earlier);
+  const recCats = countCats(recent);
+
+  const sortedCats = Object.entries(totalCats).sort((a, b) => b[1] - a[1]).slice(0, 5);
+  const maxCat = sortedCats[0]?.[1] || 1;
+
+  if (!sortedCats.length) {
+    el.mistakeBars.innerHTML = '<span class="muted">No mistakes logged in this window.</span>';
+  } else {
+    el.mistakeBars.innerHTML = sortedCats
+      .map(([cat, count]) => {
+        const pct = Math.max(8, Math.round((count / maxCat) * 100));
+        let deltaHtml = '<span class="delta-flat">→</span>';
+        if (earlier.length > 0 && recent.length > 0) {
+          const eRate = (earlyCats[cat] || 0) / earlier.length;
+          const rRate = (recCats[cat] || 0) / recent.length;
+          if (rRate < eRate - 0.15) {
+            deltaHtml = '<span class="delta-good" title="Fewer mistakes in recent runs">▼</span>';
+          } else if (rRate > eRate + 0.15) {
+            deltaHtml = '<span class="delta-bad" title="More mistakes in recent runs">▲</span>';
+          }
+        }
+        return `
+          <div class="mbar-row">
+            <span class="mbar-label">${escapeHtml(cat)}</span>
+            <div class="mbar-track"><div class="mbar-fill" style="width:${pct}%"></div></div>
+            <span class="mbar-val">${count}× ${deltaHtml}</span>
+          </div>
+        `;
+      })
+      .join('');
+  }
+
+  // Habit tag frequency across window
+  const tagCounts = {};
+  for (const r of chronoReviews) {
+    for (const t of r.habitTags || []) {
+      const k = String(t).trim().toLowerCase();
+      if (k) tagCounts[k] = (tagCounts[k] || 0) + 1;
+    }
+  }
+  const topTags = Object.entries(tagCounts).sort((a, b) => b[1] - a[1]).slice(0, 6);
+  el.habitTagsRow.innerHTML = topTags
+    .map(([tag, c]) => `<span class="habit-chip">#${escapeHtml(tag)} (<strong>${c}</strong>)</span>`)
+    .join('');
+
+  // #1 Focus Callout: pick top recurring tag + latest concrete fix
+  const newestReview = chronoReviews[chronoReviews.length - 1];
+  const latestFix = (newestReview?.topFixes || [])[0] || '';
+  if (topTags.length > 0) {
+    const [topTag, topCount] = topTags[0];
+    el.focusText.innerHTML = `<strong>#${escapeHtml(topTag)}</strong> flagged in <strong>${topCount}</strong> of ${chronoReviews.length} runs.${
+      latestFix ? ` Latest cue: ${escapeHtml(latestFix)}` : ''
+    }`;
+  } else if (latestFix) {
+    el.focusText.textContent = latestFix;
+  } else {
+    el.focusText.textContent = 'Keep stacking clips to pinpoint recurring habits.';
+  }
+}
+
+async function generateCoachBriefing() {
+  const limit = state.trendWindow === 'all' ? 25 : Number(state.trendWindow) || 10;
+  el.btnCoachBriefing.disabled = true;
+  el.btnCoachBriefing.textContent = 'Analyzing your recent runs…';
+  try {
+    const res = await fetch('/api/coach-briefing', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        game: state.gameFilter,
+        limit,
+        model: state.model,
+      }),
+    });
+    const data = await res.json();
+    if (!data.ok) {
+      el.briefingBox.innerHTML = `<div style="color:#fda4af">${escapeHtml(data.error || 'Briefing failed')}</div>`;
+      el.briefingBox.classList.remove('hidden');
+      return;
+    }
+    const imp = (data.improving || []).map((x) => `<li>✅ ${escapeHtml(x)}</li>`).join('');
+    const watch = (data.watchOut || []).map((x) => `<li>⚠️ ${escapeHtml(x)}</li>`).join('');
+    el.briefingBox.innerHTML = `
+      <div class="briefing-verdict">${escapeHtml(data.verdict)}</div>
+      ${imp ? `<ul class="briefing-list">${imp}</ul>` : ''}
+      ${watch ? `<ul class="briefing-list">${watch}</ul>` : ''}
+      ${data.nextMatchDrill ? `<div class="briefing-drill">Next-Match Drill: ${escapeHtml(data.nextMatchDrill)}</div>` : ''}
+    `;
+    el.briefingBox.classList.remove('hidden');
+  } catch (err) {
+    el.briefingBox.innerHTML = `<div style="color:#fda4af">${escapeHtml(err.message)}</div>`;
+    el.briefingBox.classList.remove('hidden');
+  } finally {
+    const btnScope = state.trendWindow === 'all' ? 'All Runs' : `Last ${state.trendWindow} Runs`;
+    el.btnCoachBriefing.textContent = `✨ Generate Coach Briefing (${btnScope})`;
+    el.btnCoachBriefing.disabled = getWindowedReviews().length < 2;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Reviews Load & Managed TOC Sidebar (Latest 5 upfront + Older collapsed)
+// ---------------------------------------------------------------------------
 
 async function loadReviews(selectId = null, { background = false } = {}) {
   const res = await fetch('/api/reviews');
@@ -227,15 +685,15 @@ async function loadReviews(selectId = null, { background = false } = {}) {
   }
 
   state.reviews = nextReviews;
-  state.habits = data.habits || null;
+  state.games = data.games || [];
 
-  renderHabits();
+  renderGameFilterPills();
+  renderTrendsHero();
   renderReviewList();
 
   if (selectId) {
     openReview(selectId);
   } else if (background) {
-    // Never reload or interrupt the active video player during background polling
     if (!state.activeReviewId && state.reviews.length > 0) {
       openReview(state.reviews[0].id);
     }
@@ -246,64 +704,71 @@ async function loadReviews(selectId = null, { background = false } = {}) {
   }
 }
 
-function renderHabits() {
-  const h = state.habits;
-  if (!h || h.totalReviews === 0) {
-    el.habitCount.textContent = '0 runs';
-    el.habitsBody.innerHTML =
-      '<p class="muted">Review a couple of clips and recurring patterns will appear here.</p>';
-    return;
-  }
-  el.habitCount.textContent = `${h.totalReviews} run${h.totalReviews === 1 ? '' : 's'}`;
-  const parts = [];
-  if (h.recentGrades.length) {
-    parts.push(
-      `<div><span class="muted">Recent grades:</span> <strong>${h.recentGrades.slice(0, 6).map(escapeHtml).join(' · ')}</strong></div>`
-    );
-  }
-  if (h.mistakeCategories.length) {
-    parts.push(
-      '<div class="habit-pill-row">' +
-        h.mistakeCategories
-          .map((c) => `<span class="habit-chip">${escapeHtml(c.category)}: <strong>${c.count}</strong></span>`)
-          .join('') +
-        '</div>'
-    );
-  }
-  if (h.topHabits.length) {
-    parts.push(
-      '<div class="habit-pill-row">' +
-        h.topHabits
-          .slice(0, 6)
-          .map((t) => `<span class="habit-chip">#${escapeHtml(t.tag)} (<strong>${t.count}</strong>)</span>`)
-          .join('') +
-        '</div>'
-    );
-  }
-  el.habitsBody.innerHTML = parts.join('');
+function buildReviewTocItem(r) {
+  const item = document.createElement('div');
+  item.className = `review-item ${r.id === state.activeReviewId ? 'active' : ''}`;
+  item.dataset.reviewId = r.id;
+  item.innerHTML = `
+    <div class="review-item-top">
+      <span>${escapeHtml(r.title || r.fileName)}</span>
+      <span class="mini-grade">${escapeHtml(r.grade || '—')}</span>
+    </div>
+    <div class="review-item-meta">
+      <span class="game-chip">${escapeHtml(r.game || 'FPS')}</span>
+      <span>${escapeHtml(r.createdAt || '')} · ${fmtDuration(r.durationSeconds)}</span>
+    </div>
+  `;
+  item.addEventListener('click', () => openReview(r.id));
+  return item;
 }
 
 function renderReviewList() {
-  if (!state.reviews.length) {
-    el.reviewList.innerHTML = '<p class="muted">No reviewed videos yet.</p>';
+  const baseList = getGameFilteredReviews();
+  const q = state.runSearch.trim().toLowerCase();
+  const matched = q
+    ? baseList.filter((r) => {
+        const hay = `${r.title || ''} ${r.fileName || ''} ${r.game || ''} ${(r.habitTags || []).join(' ')}`.toLowerCase();
+        return hay.includes(q);
+      })
+    : baseList;
+
+  el.tocCount.textContent = `${matched.length} run${matched.length === 1 ? '' : 's'}`;
+
+  if (!matched.length) {
+    el.reviewListRecent.innerHTML = '<p class="muted">No matching clips.</p>';
+    el.olderRunsDetails.classList.add('hidden');
     return;
   }
-  el.reviewList.innerHTML = '';
-  for (const r of state.reviews) {
-    const item = document.createElement('div');
-    item.className = `review-item ${r.id === state.activeReviewId ? 'active' : ''}`;
-    item.innerHTML = `
-      <div class="review-item-top">
-        <span>${escapeHtml(r.title || r.fileName)}</span>
-        <span class="mini-grade">${escapeHtml(r.grade || '—')}</span>
-      </div>
-      <div class="review-item-meta">
-        ${escapeHtml(r.createdAt || '')} · ${fmtDuration(r.durationSeconds)} · ${r.sizeMb || '?'} MB
-      </div>
-    `;
-    item.addEventListener('click', () => openReview(r.id));
-    el.reviewList.appendChild(item);
+
+  // When searching, show all matches directly; otherwise show latest 5 + collapse the rest
+  const recentSlice = q ? matched : matched.slice(0, RECENT_VISIBLE_LIMIT);
+  const olderSlice = q ? [] : matched.slice(RECENT_VISIBLE_LIMIT);
+
+  el.reviewListRecent.innerHTML = '';
+  for (const r of recentSlice) {
+    el.reviewListRecent.appendChild(buildReviewTocItem(r));
   }
+
+  if (olderSlice.length > 0) {
+    el.olderRunsSummary.textContent = `Older Runs (${olderSlice.length})`;
+    el.reviewListOlder.innerHTML = '';
+    for (const r of olderSlice) {
+      el.reviewListOlder.appendChild(buildReviewTocItem(r));
+    }
+    el.olderRunsDetails.classList.remove('hidden');
+    // Auto-expand if the currently active review lives in Older Runs
+    if (olderSlice.some((r) => r.id === state.activeReviewId)) {
+      el.olderRunsDetails.open = true;
+    }
+  } else {
+    el.olderRunsDetails.classList.add('hidden');
+    el.olderRunsDetails.open = false;
+  }
+}
+
+function jumpToReviewFromChart(reviewId) {
+  openReview(reviewId);
+  el.breakdownsSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
 async function openReview(reviewId) {
@@ -312,13 +777,14 @@ async function openReview(reviewId) {
   const sameReview = el.vodPlayer.dataset.reviewId === rev.id;
   state.activeReviewId = rev.id;
   renderReviewList();
+  renderTrendsHero(); // keeps active chart dot highlight in sync
 
   el.emptyStage.classList.add('hidden');
   el.activeReview.classList.remove('hidden');
 
   el.revGrade.textContent = rev.grade || '—';
   el.revTitle.textContent = rev.title || rev.fileName;
-  el.revMeta.textContent = `${rev.fileName} · ${fmtDuration(rev.durationSeconds)} · ${rev.model || 'Gemini 4'}${rev.usedAgentic ? ' · Agentic Video ✓' : ''}`;
+  el.revMeta.textContent = `${rev.game || 'FPS'} · ${rev.fileName} · ${fmtDuration(rev.durationSeconds)} · ${rev.model || 'Gemini 4'}${rev.usedAgentic ? ' · Agentic Video ✓' : ''}`;
   el.revSummary.textContent = rev.summary || '';
 
   el.revStrengths.innerHTML = (rev.strengths || []).map((s) => `<li>${escapeHtml(s)}</li>`).join('') || '<li>—</li>';
@@ -330,7 +796,6 @@ async function openReview(reviewId) {
     el.vodPlayer.dataset.reviewId = rev.id;
     el.vodPlayer.src = `/api/video/${encodeURIComponent(rev.id)}`;
 
-    // Moments grid (only rebuild when switching to a different review)
     el.momentsGrid.innerHTML = '';
     for (const mom of rev.moments || []) {
       const card = document.createElement('div');
@@ -365,7 +830,6 @@ async function openReview(reviewId) {
       });
       el.momentsGrid.appendChild(card);
 
-      // Draw tactical callout box asynchronously onto extracted keyframe
       if (imgEl && mom.callout) {
         annotateFrameUrl(imgEl.src, mom.callout).then((dataUrl) => {
           if (dataUrl) {
@@ -406,6 +870,7 @@ async function uploadVideoFile(file) {
     return;
   }
   showJobProgress(`Uploading ${file.name} (${(file.size / (1024 * 1024)).toFixed(1)} MB) to local server…`);
+  setIngestOpen(false);
 
   const params = new URLSearchParams({
     filename: file.name,
@@ -446,6 +911,7 @@ async function analyzeLocalPath() {
     return;
   }
   showJobProgress(`Starting analysis on ${pathVal}…`);
+  setIngestOpen(false);
   try {
     const res = await fetch('/api/analyze-local', {
       method: 'POST',
@@ -571,6 +1037,15 @@ async function saveSettings() {
 // Event Wiring
 // ---------------------------------------------------------------------------
 
+el.btnToggleIngest.addEventListener('click', () => setIngestOpen(!state.ingestOpen));
+
+// Auto-expand upload drawer when dragging a video file anywhere onto the window
+window.addEventListener('dragenter', (e) => {
+  if (e.dataTransfer?.types?.includes('Files') && !state.ingestOpen) {
+    setIngestOpen(true);
+  }
+});
+
 el.dropZone.addEventListener('click', () => el.fileInput.click());
 el.dropZone.addEventListener('dragover', (e) => {
   e.preventDefault();
@@ -594,7 +1069,21 @@ el.btnAnalyzePath.addEventListener('click', analyzeLocalPath);
 el.selDiscord.addEventListener('change', () => {
   state.discordChannel = el.selDiscord.value;
   localStorage.setItem('mc_discord_ch', state.discordChannel);
+  syncDiscordSelect();
 });
+
+el.selTrendWindow.addEventListener('change', () => {
+  state.trendWindow = el.selTrendWindow.value;
+  el.briefingBox.classList.add('hidden');
+  renderTrendsHero();
+});
+
+el.inpRunFilter.addEventListener('input', () => {
+  state.runSearch = el.inpRunFilter.value;
+  renderReviewList();
+});
+
+el.btnCoachBriefing.addEventListener('click', generateCoachBriefing);
 
 el.chkWatcher.addEventListener('change', async () => {
   const enabled = el.chkWatcher.checked;
