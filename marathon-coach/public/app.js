@@ -174,6 +174,11 @@ const el = {
   habitTagsRow: document.getElementById('habit-tags-row'),
   btnCoachBriefing: document.getElementById('btn-coach-briefing'),
   briefingBox: document.getElementById('briefing-box'),
+  coachChatLog: document.getElementById('coach-chat-log'),
+  coachChatForm: document.getElementById('coach-chat-form'),
+  inpCoachChat: document.getElementById('inp-coach-chat'),
+  btnSendCoachChat: document.getElementById('btn-send-coach-chat'),
+  btnResetCoachChat: document.getElementById('btn-reset-coach-chat'),
 
   // Breakdowns & TOC Sidebar
   breakdownsSection: document.getElementById('breakdowns-section'),
@@ -673,19 +678,27 @@ function renderGradeChart(scored) {
     { label: 'D 56', score: 56 },
   ];
 
+  const theme = document.documentElement.dataset.theme || 'cockpit';
+  const chartPalette =
+    theme === 'cockpit'
+      ? { line: '#ff5500', area: '#ff5500', trend: '#38bdf8', grid: '#2a2e38', axis: '#9ca3af', dotStroke: '#16181d' }
+      : theme === 'editorial'
+      ? { line: '#2563eb', area: '#2563eb', trend: '#059669', grid: '#e2e8f0', axis: '#64748b', dotStroke: '#ffffff' }
+      : { line: '#c8ff00', area: '#c8ff00', trend: '#38bdf8', grid: '#1f2937', axis: '#64748b', dotStroke: '#080a0d' };
+
   let out = `
     <defs>
       <linearGradient id="limeArea" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0%" stop-color="#c8ff00" stop-opacity="0.24" />
-        <stop offset="100%" stop-color="#c8ff00" stop-opacity="0.0" />
+        <stop offset="0%" stop-color="${chartPalette.area}" stop-opacity="0.22" />
+        <stop offset="100%" stop-color="${chartPalette.area}" stop-opacity="0.0" />
       </linearGradient>
     </defs>
   `;
 
   for (const g of gridLevels) {
     const y = yFor(g.score).toFixed(1);
-    out += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="#1f2937" stroke-dasharray="3 4" />`;
-    out += `<text x="${padL - 7}" y="${Number(y) + 4}" text-anchor="end" fill="#64748b" font-size="10.5" font-weight="700">${g.label}</text>`;
+    out += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="${chartPalette.grid}" stroke-dasharray="3 4" />`;
+    out += `<text x="${padL - 7}" y="${Number(y) + 4}" text-anchor="end" fill="${chartPalette.axis}" font-size="10.5" font-weight="700">${g.label}</text>`;
   }
 
   const pts = scored.map((d, i) => ({ x: xFor(i), y: yFor(d.score), ...d }));
@@ -698,7 +711,7 @@ function renderGradeChart(scored) {
       pts.map((p) => `L ${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ') +
       ` L ${pts[pts.length - 1].x.toFixed(1)},${(padT + plotH).toFixed(1)} Z`;
     out += `<path d="${areaPath}" fill="url(#limeArea)" />`;
-    out += `<polyline points="${polyPts}" fill="none" stroke="#c8ff00" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" />`;
+    out += `<polyline points="${polyPts}" fill="none" stroke="${chartPalette.line}" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" />`;
 
     // Linear regression trendline (least squares)
     const n = pts.length;
@@ -715,7 +728,7 @@ function renderGradeChart(scored) {
       const intercept = (sumY - slope * sumX) / n;
       const yStart = yFor(intercept);
       const yEnd = yFor(intercept + slope * (n - 1));
-      out += `<line x1="${pts[0].x.toFixed(1)}" y1="${yStart.toFixed(1)}" x2="${pts[n - 1].x.toFixed(1)}" y2="${yEnd.toFixed(1)}" stroke="#38bdf8" stroke-width="2" stroke-dasharray="6 5" opacity="0.8" />`;
+      out += `<line x1="${pts[0].x.toFixed(1)}" y1="${yStart.toFixed(1)}" x2="${pts[n - 1].x.toFixed(1)}" y2="${yEnd.toFixed(1)}" stroke="${chartPalette.trend}" stroke-width="2" stroke-dasharray="6 5" opacity="0.85" />`;
     }
   }
 
@@ -725,7 +738,7 @@ function renderGradeChart(scored) {
     if (i % labelStep === 0 || i === pts.length - 1) {
       const dateStr = p.review.recordedAt || p.review.createdAt || '';
       const shortDate = dateStr.slice(5, 10) || `#${i + 1}`;
-      out += `<text x="${p.x.toFixed(1)}" y="${H - 6}" text-anchor="middle" fill="#64748b" font-size="10.5">${escapeHtml(shortDate)}</text>`;
+      out += `<text x="${p.x.toFixed(1)}" y="${H - 6}" text-anchor="middle" fill="${chartPalette.axis}" font-size="10.5">${escapeHtml(shortDate)}</text>`;
     }
   });
 
@@ -736,7 +749,7 @@ function renderGradeChart(scored) {
     if (isActive) {
       out += `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="10.5" fill="none" stroke="${col}" stroke-width="2" opacity="0.55" />`;
     }
-    out += `<circle class="chart-dot" data-idx="${i}" cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${isActive ? 6.5 : 5.5}" fill="${col}" stroke="#080a0d" stroke-width="2" />`;
+    out += `<circle class="chart-dot" data-idx="${i}" cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${isActive ? 6.5 : 5.5}" fill="${col}" stroke="${chartPalette.dotStroke}" stroke-width="2" />`;
   });
 
   svg.innerHTML = out;
@@ -1602,13 +1615,105 @@ el.btnSettings.addEventListener('click', openSettings);
 el.btnCloseSettings.addEventListener('click', closeSettings);
 el.btnSaveSettings.addEventListener('click', saveSettings);
 
+function renderCoachChat(messages) {
+  if (!el.coachChatLog) return;
+  const list = Array.isArray(messages) ? messages : [];
+  if (!list.length) {
+    el.coachChatLog.classList.add('hidden');
+    el.coachChatLog.innerHTML = '';
+    return;
+  }
+  el.coachChatLog.classList.remove('hidden');
+  el.coachChatLog.innerHTML = list
+    .map((m) => {
+      const badge = m.source === 'discord' ? 'Discord' : 'Web';
+      return `
+        <div class="coach-chat-msg">
+          <div class="coach-chat-q">
+            <span>You: ${escapeHtml(m.q || '')}</span>
+            <span class="coach-chat-meta">${escapeHtml(badge)} · ${escapeHtml(m.ts || '')}</span>
+          </div>
+          <div class="coach-chat-a">${escapeHtml(m.a || '')}</div>
+        </div>
+      `;
+    })
+    .join('');
+  el.coachChatLog.scrollTop = el.coachChatLog.scrollHeight;
+}
+
+async function loadCoachChat() {
+  try {
+    const res = await fetch('/api/chat');
+    const data = await res.json();
+    if (data.ok) renderCoachChat(data.messages || []);
+  } catch {}
+}
+
+if (el.coachChatForm) {
+  el.coachChatForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const q = el.inpCoachChat.value.trim();
+    if (!q) return;
+    el.inpCoachChat.value = '';
+    el.btnSendCoachChat.disabled = true;
+    el.btnSendCoachChat.textContent = 'Thinking…';
+    try {
+      const res = await fetch('/api/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ question: q, model: state.model, source: 'web' }),
+      });
+      const data = await res.json();
+      if (!data.ok) {
+        alert(data.error || 'Coach chat failed');
+      } else {
+        renderCoachChat(data.messages || []);
+      }
+    } catch (err) {
+      alert(err.message);
+    } finally {
+      el.btnSendCoachChat.disabled = false;
+      el.btnSendCoachChat.textContent = 'Ask Coach';
+    }
+  });
+}
+
+if (el.btnResetCoachChat) {
+  el.btnResetCoachChat.addEventListener('click', async () => {
+    const res = await fetch('/api/chat/reset', { method: 'POST' });
+    const data = await res.json();
+    if (data.ok) renderCoachChat([]);
+  });
+}
+
 // Periodically refresh list if Auto-Watch is running so new Xbox clips pop in live
 setInterval(() => {
   if (state.watcherEnabled && !state.activeJobId) {
     loadReviews(null, { background: true });
+    loadCoachChat();
   }
 }, 10000);
+
+// Theme Switcher (Pilot Cockpit / Editorial Light / Classic Dark)
+function applyFpsTheme(themeName) {
+  const valid = ['cockpit', 'editorial', 'dark'];
+  const chosen = valid.includes(themeName) ? themeName : 'cockpit';
+  document.documentElement.dataset.theme = chosen;
+  localStorage.setItem('fps_theme', chosen);
+  document.querySelectorAll('#theme-switcher .theme-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.theme === chosen);
+  });
+  if (state.reviews.length) {
+    renderTrendsHero();
+  }
+}
+
+document.querySelectorAll('#theme-switcher .theme-btn').forEach((btn) => {
+  btn.addEventListener('click', () => applyFpsTheme(btn.dataset.theme));
+});
+applyFpsTheme(localStorage.getItem('fps_theme') || 'cockpit');
 
 // Boot
 await loadConfig();
 await loadReviews();
+await loadCoachChat();

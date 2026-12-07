@@ -1388,6 +1388,22 @@ el.textForm.addEventListener('submit', async (e) => {
   });
 });
 
+// Theme Switcher (Azeroth Tome / Illuminated Field Guide / Classic Dark)
+function applyWowTheme(themeName) {
+  const valid = ['azeroth', 'fieldguide', 'dark'];
+  const chosen = valid.includes(themeName) ? themeName : 'azeroth';
+  document.documentElement.dataset.theme = chosen;
+  localStorage.setItem('wow_theme', chosen);
+  document.querySelectorAll('#theme-switcher .theme-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.theme === chosen);
+  });
+}
+
+document.querySelectorAll('#theme-switcher .theme-btn').forEach((btn) => {
+  btn.addEventListener('click', () => applyWowTheme(btn.dataset.theme));
+});
+applyWowTheme(localStorage.getItem('wow_theme') || 'azeroth');
+
 // Boot
 await loadServerConfig();
 await refreshMicDevices();

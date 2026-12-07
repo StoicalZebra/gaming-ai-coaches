@@ -44,6 +44,7 @@ UPLOADS_DIR = ROOT_DIR / "uploads"
 FRAMES_DIR = DATA_DIR / "frames"
 REVIEWS_FILE = DATA_DIR / "reviews.json"
 DRILL_STATE_FILE = DATA_DIR / "drill_state.json"
+COACH_CHAT_FILE = DATA_DIR / "coach_chat.json"
 ENV_PATH = ROOT_DIR / ".env"
 
 DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -1310,6 +1311,223 @@ def run_gemini_followup(
 
 
 # ---------------------------------------------------------------------------
+# Freeform FPS AI Coach Chat (Web UI + 2-Way Discord Router)
+# ---------------------------------------------------------------------------
+
+coach_chat_lock = threading.Lock()
+
+
+def load_coach_chat() -> Dict[str, Any]:
+    with coach_chat_lock:
+        if COACH_CHAT_FILE.exists():
+            try:
+                data = json.loads(COACH_CHAT_FILE.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    data.setdefault("interactionId", None)
+                    data.setdefault("messages", [])
+                    return data
+            except Exception:
+                pass
+        return {"interactionId": None, "messages": []}
+
+
+def save_coach_chat(state: Dict[str, Any]) -> None:
+    with coach_chat_lock:
+        msgs = state.get("messages") or []
+        if len(msgs) > 40:
+            state["messages"] = msgs[-40:]
+        COACH_CHAT_FILE.write_text(json.dumps(state, indent=2), encoding="utf-8")
+
+
+def reset_coach_chat() -> Dict[str, Any]:
+    fresh = {"interactionId": None, "messages": []}
+    save_coach_chat(fresh)
+    return fresh
+
+
+def build_fps_player_context(limit: int = 6) -> str:
+    enriched = [enrich_review(r) for r in load_reviews()]
+    enriched.sort(key=lambda r: str(r.get("recordedAt") or r.get("createdAt") or ""), reverse=True)
+    if not enriched:
+        return "No reviewed FPS clips yet."
+
+    drill = get_active_drill(enriched)
+    cal_runs = [r for r in enriched if isinstance(r.get("rubric"), dict) and r["rubric"].get("pillars")]
+    lines: List[str] = []
+    if drill:
+        rate = f"{drill['passedCount']}/{drill['applicableCount']} ({drill['passRatePct']}%)" if drill.get("applicableCount") else "no evaluated runs yet"
+        lines.append(f"ACTIVE DRILL: {drill.get('label')} — \"{drill.get('cue')}\" (pass rate: {rate})")
+
+    if cal_runs:
+        pillar_avgs: List[str] = []
+        for k, lbl in (
+            ("positioning", "Positioning & Cover"),
+            ("aim_peeks", "Aim & Peeks"),
+            ("shields_reloads", "Shields & Reloads"),
+            ("game_sense", "Game Sense"),
+        ):
+            vals = [float(r["rubric"]["pillars"][k]) for r in cal_runs if r["rubric"]["pillars"].get(k) is not None]
+            if vals:
+                pillar_avgs.append(f"{lbl}: {sum(vals)/len(vals):.1f}/100")
+        if pillar_avgs:
+            lines.append("CALIBRATED SKILL PILLARS (" + str(len(cal_runs)) + " clips): " + " | ".join(pillar_avgs))
+
+        mistake_hits: List[str] = []
+        for k, lbl in (
+            ("err_exposed_in_open", "Exposed in Open"),
+            ("err_late_heal_or_swap", "Late Heal / Swap"),
+            ("err_wide_dry_peek", "Wide / Dry Peek"),
+            ("err_reloaded_exposed", "Reloaded Exposed"),
+            ("err_greed_looting", "Greed Looting"),
+            ("err_missed_flank_ring", "Flank / Ring Tunnel"),
+        ):
+            hits = sum(1 for r in cal_runs if float((r.get("mistakes") or {}).get(k) or 0) >= 0.6)
+            if hits:
+                mistake_hits.append(f"{lbl}: {round(100 * hits / len(cal_runs))}% ({hits}/{len(cal_runs)})")
+        if mistake_hits:
+            lines.append("RECURRING MISTAKE RATES: " + " | ".join(mistake_hits))
+
+    lines.append("RECENT REVIEWED CLIPS (newest first):")
+    for r in enriched[:limit]:
+        dt = r.get("recordedAt") or r.get("createdAt") or ""
+        score = r.get("calibratedScore")
+        score_txt = f"{score:.1f}/100 ({r.get('grade', '?')})" if score is not None else str(r.get("grade", "?"))
+        fixes = "; ".join((r.get("topFixes") or [])[:2])
+        lines.append(
+            f"- [{dt}] {r.get('game', 'FPS')} — \"{r.get('title', r.get('fileName', 'Clip'))}\" "
+            f"| Score: {score_txt} | Outcome: {r.get('outcome') or 'unknown'} | Top fixes: {fixes or 'n/a'}"
+        )
+    return "\n".join(lines)
+
+
+def run_fps_coach_chat_sync(
+    api_key: str,
+    model: str,
+    question: str = "",
+    audio_b64: Optional[str] = None,
+    audio_mime: str = "audio/ogg",
+    image_b64: Optional[str] = None,
+    reply_context: str = "",
+    author: str = "Player",
+    source: str = "web",
+    enable_search: bool = True,
+) -> Dict[str, Any]:
+    if not api_key:
+        return {"ok": False, "error": "GEMINI_API_KEY is not configured in FPS AI Coach."}
+
+    chat_state = load_coach_chat()
+    prev_id = chat_state.get("interactionId")
+    player_ctx = build_fps_player_context(limit=6)
+
+    system_inst = (
+        "You are FPS AI Coach — an elite, plain-English competitive FPS performance coach "
+        "(Marathon, Apex Legends, Fortnite First-Person, Destiny 2, Call of Duty, Halo, THE FINALS). "
+        "You have the player's live calibrated performance snapshot below. Ground your coaching in their "
+        "actual skill pillars, recurring mistake rates, Active Drill, and recent clips whenever relevant. "
+        "Explain any FPS terminology in plain English, be direct and encouraging, and keep answers concise "
+        "(tight bullets or short paragraphs, easy to read in Discord or between matches). "
+        "Use Google Search when asked about current game meta, weapons, controller settings, maps, or patch changes.\n\n"
+        f"PLAYER SNAPSHOT:\n{player_ctx}"
+    )
+
+    content_parts: List[Dict[str, Any]] = []
+    prompt_bits: List[str] = []
+    if reply_context:
+        prompt_bits.append(f"(Replying to FPS breakdown card: {reply_context})")
+    if question:
+        prompt_bits.append(question)
+    elif audio_b64:
+        prompt_bits.append(
+            "Listen to the player's voice question and answer directly as their FPS AI Coach. "
+            "Start with a one-line '> *Heard:* ...' only if helpful, or jump straight into the coaching."
+        )
+    elif image_b64:
+        prompt_bits.append("Analyze this FPS screenshot (positioning, HUD, loadout, or settings) and coach the player.")
+
+    if prompt_bits:
+        content_parts.append({"type": "text", "text": "\n\n".join(prompt_bits)})
+
+    if audio_b64:
+        if "," in audio_b64 and audio_b64.startswith("data:"):
+            audio_b64 = audio_b64.split(",", 1)[1]
+        content_parts.append({"type": "audio", "data": audio_b64, "mime_type": audio_mime or "audio/ogg"})
+
+    if image_b64:
+        if "," in image_b64 and image_b64.startswith("data:"):
+            image_b64 = image_b64.split(",", 1)[1]
+        content_parts.append({"type": "image", "data": image_b64, "mime_type": "image/jpeg"})
+
+    if not content_parts:
+        return {"ok": False, "error": "Provide a question, voice note, or screenshot."}
+
+    def _call(use_prev_id: Optional[str]) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+        body: Dict[str, Any] = {
+            "model": model or "gemini-4-hydrogen",
+            "system_instruction": system_inst,
+            "input": [{"type": "user_input", "content": content_parts}],
+            "generation_config": {"thinking_level": "low"},
+        }
+        if use_prev_id:
+            body["previous_interaction_id"] = use_prev_id
+        if enable_search:
+            body["tools"] = [{"type": "google_search"}]
+
+        req = urllib.request.Request(
+            INTERACTIONS_URL,
+            data=json.dumps(body).encode("utf-8"),
+            headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                return json.loads(resp.read().decode("utf-8")), None
+        except urllib.error.HTTPError as err:
+            raw = err.read().decode("utf-8", errors="ignore")
+            return None, f"Gemini API HTTP {err.code}: {raw[:350]}"
+        except Exception as exc:
+            return None, f"FPS chat failed: {exc}"
+
+    data, err_msg = _call(prev_id)
+    if err_msg and prev_id and re.search(r"interaction|not found|404|403|expired", err_msg, re.I):
+        data, err_msg = _call(None)
+    if err_msg or not data:
+        return {"ok": False, "error": err_msg or "No response from Gemini."}
+
+    if data.get("status") == "failed":
+        return {"ok": False, "error": f"Gemini interaction failed: {data.get('error') or 'unknown error'}"}
+
+    answer_text, _ = extract_interaction_text(data)
+    sources: List[Dict[str, str]] = []
+    for out in data.get("outputs") or []:
+        if not isinstance(out, dict):
+            continue
+        if out.get("type") == "google_search_result":
+            for item in out.get("result") or []:
+                if isinstance(item, dict) and item.get("url"):
+                    sources.append({"title": str(item.get("title") or item["url"]), "url": str(item["url"])})
+
+    new_id = data.get("id") or prev_id
+    chat_state["interactionId"] = new_id
+    chat_state.setdefault("messages", []).append({
+        "ts": time.strftime("%Y-%m-%d %H:%M"),
+        "source": source,
+        "author": author,
+        "q": question or ("🎤 Voice note" if audio_b64 else "🖼️ Screenshot"),
+        "a": answer_text or "(No response)",
+    })
+    save_coach_chat(chat_state)
+
+    return {
+        "ok": True,
+        "title": "🎯 FPS AI Coach",
+        "answer": answer_text or "(No response)",
+        "sources": sources[:3],
+        "interactionId": new_id,
+        "messages": chat_state["messages"][-20:],
+    }
+
+
+# ---------------------------------------------------------------------------
 # Discord Webhook Rich Coaching Card Poster
 # ---------------------------------------------------------------------------
 
@@ -2060,6 +2278,46 @@ class MarathonCoachServer:
                 str(payload.get("model") or env.get("DEFAULT_MODEL") or "gemini-4-hydrogen"),
                 subset,
                 game_filter,
+            )
+            return json_response(200 if res.get("ok") else 400, res)
+
+        if path == "/api/chat" and method == "GET":
+            chat_state = load_coach_chat()
+            return json_response(200, {"ok": True, "messages": (chat_state.get("messages") or [])[-20:]})
+
+        if path == "/api/chat/reset" and method == "POST":
+            reset_coach_chat()
+            return json_response(200, {"ok": True, "messages": []})
+
+        if path == "/api/chat" and method == "POST":
+            try:
+                payload = json.loads(body.decode("utf-8") or "{}")
+            except json.JSONDecodeError:
+                return json_response(400, {"ok": False, "error": "Invalid JSON"})
+            question = str(payload.get("question") or "").strip()
+            audio_b64 = payload.get("audioBase64")
+            audio_mime = str(payload.get("audioMime") or "audio/ogg")
+            image_b64 = payload.get("imageBase64")
+            reply_context = str(payload.get("replyContext") or "").strip()
+            author = str(payload.get("author") or "Player").strip()
+            source = str(payload.get("source") or "web").strip()
+            if not question and not audio_b64 and not image_b64:
+                return json_response(400, {"ok": False, "error": "Question, audio, or image is required."})
+            env = load_env_file()
+            loop = asyncio.get_running_loop()
+            res = await loop.run_in_executor(
+                None,
+                run_fps_coach_chat_sync,
+                env.get("GEMINI_API_KEY", ""),
+                str(payload.get("model") or env.get("DEFAULT_MODEL") or "gemini-4-hydrogen"),
+                question,
+                audio_b64,
+                audio_mime,
+                image_b64,
+                reply_context,
+                author,
+                source,
+                True,
             )
             return json_response(200 if res.get("ok") else 400, res)
 

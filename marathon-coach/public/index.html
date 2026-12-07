@@ -22,6 +22,11 @@
         <span id="pill-api" class="pill pill-muted"><span class="dot"></span>Gemini 4: Checking…</span>
         <span id="pill-ffmpeg" class="pill pill-muted"><span class="dot"></span>ffmpeg: Checking…</span>
         <span id="pill-watcher" class="pill pill-muted"><span class="dot"></span>Auto-Watch: Off</span>
+        <div class="theme-switcher" id="theme-switcher" role="group" aria-label="Theme">
+          <button type="button" class="theme-btn" data-theme="cockpit">Cockpit</button>
+          <button type="button" class="theme-btn" data-theme="editorial">Editorial</button>
+          <button type="button" class="theme-btn" data-theme="dark">Dark</button>
+        </div>
         <button id="btn-settings" class="btn btn-ghost" type="button">Settings</button>
       </div>
     </header>
@@ -229,6 +234,26 @@
           </div>
         </div>
       </div>
+    </section>
+
+    <!-- FREEFORM FPS COACH CHAT (Synced with Discord #fps-coach / !fps) -->
+    <section class="panel coach-chat-section" id="coach-chat-section" aria-label="Ask FPS Coach">
+      <div class="coach-chat-head">
+        <div class="coach-chat-title">
+          <strong>💬 Ask FPS Coach</strong>
+          <span class="muted">Freeform coaching grounded in your trends, Active Drill &amp; recent clips · Synced with Discord <code>!fps</code></span>
+        </div>
+        <button id="btn-reset-coach-chat" class="btn btn-ghost btn-sm" type="button">New Chat</button>
+      </div>
+      <div id="coach-chat-log" class="coach-chat-log hidden"></div>
+      <form id="coach-chat-form" class="coach-chat-form">
+        <input
+          id="inp-coach-chat"
+          type="text"
+          placeholder="Ask anything — e.g. 'How do I stop fighting exposed in the open in Apex?' or 'Best Fortnite First-Person settings?'"
+        />
+        <button id="btn-send-coach-chat" class="btn btn-primary btn-sm" type="submit">Ask Coach</button>
+      </form>
     </section>
 
     <!-- LOWER SECTION: Individual Clip Breakdowns (Left TOC Sidebar + Main VOD Player) -->
