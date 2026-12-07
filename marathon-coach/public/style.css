@@ -759,8 +759,54 @@ select:focus, input:focus { outline: none; border-color: var(--lime); }
   background: #0b0f17;
   border: 1px solid var(--border);
   color: var(--text);
+  cursor: help;
+  transition: border-color 0.12s ease;
+}
+.habit-chip:hover {
+  border-color: rgba(200, 255, 0, 0.55);
 }
 .habit-chip strong { color: var(--lime); }
+
+/* Instant Rubric Criteria Tooltip */
+.rubric-tooltip {
+  position: fixed;
+  pointer-events: none;
+  z-index: 80;
+  max-width: 390px;
+  background: rgba(8, 11, 16, 0.98);
+  border: 1px solid rgba(200, 255, 0, 0.55);
+  border-radius: 10px;
+  padding: 11px 13px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.78);
+  color: var(--text);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.rt-title {
+  font-weight: 800;
+  color: var(--lime);
+  margin-bottom: 5px;
+  font-size: 13px;
+}
+.rt-desc {
+  color: #e2e8f0;
+  margin-bottom: 7px;
+}
+.rt-tip {
+  color: #bae6fd;
+  font-size: 12px;
+  background: rgba(56, 189, 248, 0.08);
+  border-left: 2px solid var(--cyan);
+  padding: 5px 8px;
+  border-radius: 0 5px 5px 0;
+  margin-bottom: 7px;
+}
+.rt-scale {
+  font-size: 11.5px;
+  color: var(--muted);
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  padding-top: 6px;
+}
 
 .briefing-section {
   margin-top: auto;

@@ -19,6 +19,39 @@ const METRIC_LABELS = {
   game_sense: 'Game Sense',
 };
 
+const PILLAR_HELP = {
+  overall: {
+    title: 'Overall Tactical Execution (0–100)',
+    desc: 'A single calibrated score for how cleanly you played the fight from start to finish — combining your cover usage, aim & peeking, shield/reload timing, and situational awareness.',
+    tip: 'Use this to track your big-picture trend over time, then click the four pillars below to see which specific habit is pulling your score up or down.',
+    scale: '88+ A (Strong/Elite) · 76–87 B (Solid) · 63–75 C (Avoidable mistakes) · <63 D/F',
+  },
+  positioning: {
+    title: 'Positioning & Cover (0–100)',
+    desc: 'Grades how well you use solid ("hard") cover like walls, rocks, and head-glitches, take high ground when available, and immediately break line of sight the moment your shields crack instead of standing in the open.',
+    tip: 'What good looks like: staying within one step of solid cover during gunfights, attacking from unexpected ("off") angles, and ducking behind cover as soon as you take heavy damage.',
+    scale: '85+ Textbook cover & rotations · <65 Fighting exposed in open ground. Click row to plot.',
+  },
+  aim_peeks: {
+    title: 'Aim & Peeks (0–100)',
+    desc: 'Grades where your crosshair rests before a fight, how tightly you peek corners, how smoothly you track moving enemies, and whether you commit cleanly to winnable duels.',
+    tip: 'What good looks like: pre-aiming at chest/head height, keeping steady tracking, and giving yourself an edge before committing to a peek — like a quick tight peek for info, a height/crouch change, an ability or grenade, or a teammate drawing fire — instead of swinging wide into an open lane.',
+    scale: '85+ Crisp tracking & tight peeks · <65 Wide peeks or shaky aim. Click row to plot.',
+  },
+  shields_reloads: {
+    title: 'Shields & Reloads (0–100)',
+    desc: 'Grades how reliably you reset your health, shields, and magazine behind solid cover before re-engaging or looting — including grabbing a fresh shield ("armor swap") from a nearby deathbox when time is tight.',
+    tip: 'What good looks like: popping a shield battery/cell or armor-swapping and finishing your reload behind cover before peeking again, rather than challenging or looting while cracked or half-empty.',
+    scale: '85+ Clean resets behind cover · <65 Re-peeking or looting at low HP/mag. Click row to plot.',
+  },
+  game_sense: {
+    title: 'Game Sense (0–100)',
+    desc: 'Grades your awareness of everything happening outside your crosshair: listening for footsteps and third-party teams arriving late, watching the closing storm/ring, tracking teammates, and knowing when to back off vs. push.',
+    tip: 'What good looks like: checking your flanks after firing, rotating early before the ring forces you into the open, and disengaging from bad outnumbered fights instead of tunnel-visioning on one target.',
+    scale: '85+ Proactive awareness & smart disengages · <65 Tunnel vision. Click row to plot.',
+  },
+};
+
 const MISTAKE_LABELS = {
   err_exposed_in_open: 'Exposed in Open',
   err_late_heal_or_swap: 'Late Heal / Swap',
@@ -26,6 +59,39 @@ const MISTAKE_LABELS = {
   err_reloaded_exposed: 'Reloaded Exposed',
   err_greed_looting: 'Greed Looting',
   err_missed_flank_ring: 'Flank / Ring Tunnel',
+};
+
+const MISTAKE_HELP = {
+  err_exposed_in_open: {
+    title: 'Exposed in Open',
+    desc: 'Flagged when you take avoidable damage while standing, strafing, or crossing open ground or water instead of fighting from nearby solid ("hard") cover like a wall, rock, or doorframe.',
+    tip: 'How to fix it: hug solid cover so at least a third of your screen is blocked by it, and move cover-to-cover instead of taking duels in the middle of an open lane.',
+  },
+  err_late_heal_or_swap: {
+    title: 'Late Heal / Swap',
+    desc: 'Flagged when your shields are cracked or your health is low, yet you re-peek, chase a knock, or loot instead of healing up or grabbing a fresh shield ("armor swap") from a nearby box first.',
+    tip: 'How to fix it: the second your shields break, duck behind cover and start a heal or swap shields immediately — only re-peek once you can actually survive return fire.',
+  },
+  err_wide_dry_peek: {
+    title: 'Wide / Dry Peek',
+    desc: 'Two habits rolled into one: a "wide peek" means swinging far out past cover into an open lane (exposing your whole body), and a "dry peek" means stepping out with zero setup — no grenade, smoke, flash, ability, or teammate distraction — straight into an enemy already aiming at that corner.',
+    tip: 'How to fix it: do a tight, quick shoulder peek close to cover to spot them first, use utility or a different angle to force them to move, and stay one step from cover so you can pull back instantly.',
+  },
+  err_reloaded_exposed: {
+    title: 'Reloaded Exposed',
+    desc: 'Flagged when you get caught in the middle of a reload animation out in the open where you cannot shoot back, or when you step into a new fight with a half-empty magazine despite having safe time to reload beforehand.',
+    tip: 'How to fix it: break line of sight behind solid cover before pressing reload, or switch to your secondary weapon to finish a weak enemy instead of reloading in front of them.',
+  },
+  err_greed_looting: {
+    title: 'Greed Looting',
+    desc: 'Flagged when you spend risky time standing still inside a deathbox, chest, or loot menu while unhealed, before clearing nearby enemies, or while another squad is closing in on the gunfire.',
+    tip: 'How to fix it: heal or quick-swap shields first, scan/listen for a second to make sure the area is clear, and keep looting brief so you are not a stationary target.',
+  },
+  err_missed_flank_ring: {
+    title: 'Flank / Ring Tunnel',
+    desc: 'Flagged when you lock onto one enemy or doorway ("tunnel vision") and miss footsteps behind you, a third-party squad rolling in from the side, or the closing storm/ring forcing you to take damage or bad rotations.',
+    tip: 'How to fix it: glance at the minimap and ring timer between bursts, pause after loud fights to listen for flanking footsteps, and reposition early before you get pinched.',
+  },
 };
 
 const OUTCOME_LABELS = {
@@ -139,6 +205,7 @@ const el = {
   inpFollowup: document.getElementById('inp-followup'),
   btnSendFollowup: document.getElementById('btn-send-followup'),
   annotateCanvas: document.getElementById('annotate-canvas'),
+  rubricTooltip: document.getElementById('rubric-tooltip'),
 };
 
 const state = {
@@ -229,6 +296,40 @@ function getReviewScore100(r) {
   if (gs === null) return null;
   const table = [45, 50, 55, 60, 65, 70, 74, 78, 82, 86, 90, 94, 98];
   return table[Math.max(0, Math.min(table.length - 1, gs))];
+}
+
+function showRubricTooltip(anchorEl, title, desc, scale = '', tipText = '') {
+  const tip = el.rubricTooltip;
+  if (!tip) return;
+  tip.innerHTML = `
+    <div class="rt-title">${escapeHtml(title)}</div>
+    <div class="rt-desc">${escapeHtml(desc)}</div>
+    ${tipText ? `<div class="rt-tip">${escapeHtml(tipText)}</div>` : ''}
+    ${scale ? `<div class="rt-scale">${escapeHtml(scale)}</div>` : ''}
+  `;
+  tip.classList.remove('hidden');
+  const r = anchorEl.getBoundingClientRect();
+  const tw = tip.offsetWidth || 340;
+  const th = tip.offsetHeight || 120;
+  let left = r.left + r.width / 2 - tw / 2;
+  left = Math.max(10, Math.min(window.innerWidth - tw - 10, left));
+  let top = r.top - th - 8;
+  if (top < 10) {
+    top = Math.min(window.innerHeight - th - 10, r.bottom + 8);
+  }
+  tip.style.left = `${Math.round(left)}px`;
+  tip.style.top = `${Math.round(top)}px`;
+}
+
+function hideRubricTooltip() {
+  if (el.rubricTooltip) el.rubricTooltip.classList.add('hidden');
+}
+
+function bindRubricTooltip(node, title, desc, scale = '', tipText = '') {
+  node.addEventListener('mouseenter', () => showRubricTooltip(node, title, desc, scale, tipText));
+  node.addEventListener('mouseleave', hideRubricTooltip);
+  node.addEventListener('focus', () => showRubricTooltip(node, title, desc, scale, tipText));
+  node.addEventListener('blur', hideRubricTooltip);
 }
 
 function setIngestOpen(open) {
@@ -771,7 +872,7 @@ function renderHabitRadar(chronoReviews) {
         }
         const activeCls = state.chartMetric === r.key ? 'active-pillar' : '';
         return `
-          <div class="mbar-row clickable ${activeCls}" data-pillar="${r.key}" title="Click to plot ${escapeHtml(r.label)} over time">
+          <div class="mbar-row clickable ${activeCls}" data-pillar="${r.key}" tabindex="0">
             <span class="mbar-label">${escapeHtml(r.label)}</span>
             <div class="mbar-track"><div class="mbar-fill-skill" style="width:${pct}%;background:${col}"></div></div>
             <span class="mbar-val"><strong>${r.avg.toFixed(0)}</strong> ${deltaHtml}</span>
@@ -781,8 +882,18 @@ function renderHabitRadar(chronoReviews) {
       .join('');
 
     el.mistakeBars.querySelectorAll('.mbar-row.clickable').forEach((row) => {
+      const pk = row.getAttribute('data-pillar');
+      const help = PILLAR_HELP[pk];
+      const match = rows.find((x) => x.key === pk);
+      if (help) {
+        const deltaNote =
+          match && match.diff !== null
+            ? `Avg ${match.avg.toFixed(1)}/100 (${match.diff >= 0 ? '+' : ''}${match.diff.toFixed(1)} vs earlier runs). ${help.scale}`
+            : help.scale;
+        bindRubricTooltip(row, help.title, help.desc, deltaNote, help.tip || '');
+      }
       row.addEventListener('click', () => {
-        const pk = row.getAttribute('data-pillar');
+        hideRubricTooltip();
         selectChartMetric(state.chartMetric === pk ? 'overall' : pk);
       });
     });
@@ -807,10 +918,11 @@ function renderHabitRadar(chronoReviews) {
 
     const mRows = Object.entries(MISTAKE_LABELS)
       .map(([k, label]) => {
-        const pct = rateFor(mistakeRuns, k);
+        const hits = mistakeRuns.filter((r) => Number(r.mistakes?.[k] || 0) >= 0.6).length;
+        const pct = Math.round((100 * hits) / mistakeRuns.length);
         const ePct = mEarlier.length ? rateFor(mEarlier, k) : null;
         const rPct = mRecent.length ? rateFor(mRecent, k) : null;
-        return { k, label, pct, diff: ePct !== null && rPct !== null ? rPct - ePct : null };
+        return { k, label, hits, total: mistakeRuns.length, pct, diff: ePct !== null && rPct !== null ? rPct - ePct : null };
       })
       .filter((x) => x.pct > 0)
       .sort((a, b) => b.pct - a.pct);
@@ -822,10 +934,31 @@ function renderHabitRadar(chronoReviews) {
             if (x.diff !== null && Math.abs(x.diff) >= 15) {
               arrow = x.diff < 0 ? ' <span class="delta-good">▼</span>' : ' <span class="delta-bad">▲</span>';
             }
-            return `<span class="habit-chip">${escapeHtml(x.label)} <strong>${x.pct}%</strong>${arrow}</span>`;
+            return `<span class="habit-chip" data-mistake="${x.k}" tabindex="0">${escapeHtml(x.label)} <strong>${x.pct}%</strong>${arrow}</span>`;
           })
           .join('')
       : '<span class="muted">Clean window — no recurring failure modes flagged!</span>';
+
+    el.habitTagsRow.querySelectorAll('.habit-chip[data-mistake]').forEach((chip) => {
+      const mk = chip.getAttribute('data-mistake');
+      const help = MISTAKE_HELP[mk];
+      const item = mRows.find((x) => x.k === mk);
+      if (help && item) {
+        const trendTxt =
+          item.diff !== null && Math.abs(item.diff) >= 15
+            ? item.diff < 0
+              ? ' · ▼ Improving (happening less often)'
+              : ' · ▲ Rising (happening more often)'
+            : '';
+        bindRubricTooltip(
+          chip,
+          `${help.title} (${item.hits}/${item.total} fights)`,
+          help.desc,
+          `Lower % is better${trendTxt}`,
+          help.tip || ''
+        );
+      }
+    });
   } else {
     el.mistakeRatesTitle.textContent = 'Top Recurring Habit Tags';
     const tagCounts = {};
@@ -1334,7 +1467,15 @@ el.selTrendWindow.addEventListener('change', () => {
 });
 
 el.metricPills.querySelectorAll('.metric-pill').forEach((btn) => {
-  btn.addEventListener('click', () => selectChartMetric(btn.dataset.metric));
+  const mKey = btn.dataset.metric;
+  const help = PILLAR_HELP[mKey];
+  if (help) {
+    bindRubricTooltip(btn, help.title, help.desc, help.scale, help.tip || '');
+  }
+  btn.addEventListener('click', () => {
+    hideRubricTooltip();
+    selectChartMetric(mKey);
+  });
 });
 
 el.btnChangeDrill.addEventListener('click', () => {
