@@ -127,6 +127,11 @@
           <div id="game-filter-pills" class="game-pills" role="group" aria-label="Filter by game">
             <button type="button" class="filter-pill active" data-game="all">All Games</button>
           </div>
+          <select id="sel-outcome-filter" class="window-select" aria-label="Filter by clip outcome">
+            <option value="all" selected>All Outcomes</option>
+            <option value="losses">Losses / Tough Fights</option>
+            <option value="wins">Wins &amp; Clutches</option>
+          </select>
           <select id="sel-trend-window" class="window-select" aria-label="Trend window">
             <option value="10" selected>Last 10 Runs</option>
             <option value="25">Last 25 Runs</option>
@@ -157,26 +162,53 @@
             </div>
           </div>
 
+          <div class="metric-pills" id="metric-pills" role="group" aria-label="Chart metric">
+            <button type="button" class="metric-pill active" data-metric="overall">Overall</button>
+            <button type="button" class="metric-pill" data-metric="positioning">Cover</button>
+            <button type="button" class="metric-pill" data-metric="aim_peeks">Aim &amp; Peeks</button>
+            <button type="button" class="metric-pill" data-metric="shields_reloads">Shields</button>
+            <button type="button" class="metric-pill" data-metric="game_sense">Game Sense</button>
+          </div>
+
           <div class="chart-stage" id="chart-stage">
             <svg id="grade-chart" class="grade-chart" viewBox="0 0 640 215" role="img" aria-label="Grade trend chart over recent runs"></svg>
             <div id="chart-tooltip" class="chart-tooltip hidden"></div>
           </div>
           <div class="chart-footnote">
-            <span>Solid lime: per-run grade · Dashed blue: trend slope</span>
-            <span>Click any dot to jump to that clip below</span>
+            <span id="chart-footnote-left">Solid lime: Overall calibrated score · Dashed blue: trend slope</span>
+            <span>Click any dot to jump · Sorted by true play date</span>
           </div>
         </div>
 
-        <!-- Right: Habit Radar & Next-Match Focus -->
+        <!-- Right: Active Drill, Calibrated Skill Pillars & Mistake Rates -->
         <div class="trend-card habits-card">
           <div class="focus-callout" id="next-match-focus">
-            <div class="focus-kicker">#1 FOCUS FOR YOUR NEXT MATCH</div>
-            <div id="focus-text" class="focus-text">Review a couple of clips to surface your top recurring habit.</div>
+            <div class="focus-top-row">
+              <div class="focus-kicker" id="drill-kicker">🎯 ACTIVE DRILL</div>
+              <button id="btn-change-drill" class="btn-link" type="button">Change</button>
+            </div>
+            <div id="focus-text" class="focus-text">Review a couple of clips to set your active drill.</div>
+            <div id="drill-progress-row" class="drill-progress-row hidden"></div>
+            <div id="drill-editor" class="drill-editor hidden">
+              <select id="sel-drill-preset">
+                <option value="auto">Auto (Lowest Calibrated Pillar)</option>
+                <option value="positioning">Positioning &amp; Cover</option>
+                <option value="shields_reloads">Shields &amp; Reloads</option>
+                <option value="aim_peeks">Aim &amp; Peeks</option>
+                <option value="game_sense">Game Sense</option>
+                <option value="custom">Custom Cue…</option>
+              </select>
+              <input id="inp-custom-drill" class="hidden" type="text" placeholder="Type your 1-line coaching drill…" />
+              <div class="drill-editor-actions">
+                <button id="btn-save-drill" class="btn btn-primary btn-sm" type="button">Save Drill</button>
+                <button id="btn-cancel-drill" class="btn btn-ghost btn-sm" type="button">Cancel</button>
+              </div>
+            </div>
           </div>
 
           <div class="radar-section">
             <div class="radar-head">
-              <span>Mistake Categories (Recent vs. Prior)</span>
+              <span id="radar-bars-title">Calibrated Skill Pillars (Click to Plot)</span>
               <span id="habit-count" class="muted">0 runs</span>
             </div>
             <div id="mistake-bars" class="mistake-bars"></div>
@@ -184,7 +216,7 @@
 
           <div class="radar-section">
             <div class="radar-head">
-              <span>Top Recurring Habit Tags</span>
+              <span id="mistake-rates-title">Calibrated Mistake Rates (% of Fights)</span>
             </div>
             <div id="habit-tags-row" class="habit-pill-row"></div>
           </div>
@@ -269,6 +301,7 @@
               </div>
 
               <div class="summary-box">
+                <div id="rev-scorecard" class="scorecard-strip hidden"></div>
                 <p id="rev-summary" class="rev-summary"></p>
                 <div class="bullets-grid">
                   <div class="bullet-col good-col">

@@ -11,6 +11,37 @@
 const GRADE_ORDER = ['F', 'D-', 'D', 'D+', 'C-', 'C', 'C+', 'B-', 'B', 'B+', 'A-', 'A', 'A+'];
 const RECENT_VISIBLE_LIMIT = 5;
 
+const METRIC_LABELS = {
+  overall: 'Overall Score',
+  positioning: 'Positioning & Cover',
+  aim_peeks: 'Aim & Peeks',
+  shields_reloads: 'Shields & Reloads',
+  game_sense: 'Game Sense',
+};
+
+const MISTAKE_LABELS = {
+  err_exposed_in_open: 'Exposed in Open',
+  err_late_heal_or_swap: 'Late Heal / Swap',
+  err_wide_dry_peek: 'Wide / Dry Peek',
+  err_reloaded_exposed: 'Reloaded Exposed',
+  err_greed_looting: 'Greed Looting',
+  err_missed_flank_ring: 'Flank / Ring Tunnel',
+};
+
+const OUTCOME_LABELS = {
+  win_or_clutch: { text: 'Win / Clutch', cls: 'outcome-win' },
+  survived_reset: { text: 'Survived', cls: 'outcome-neutral' },
+  lost_fight: { text: 'Lost Fight', cls: 'outcome-loss' },
+  bad_drop_unarmed: { text: 'Bad Drop', cls: 'outcome-loss' },
+};
+
+const CONTEXT_LABELS = {
+  fair_1v1: 'Fair Fight',
+  outnumbered: 'Outnumbered',
+  third_partied: '3rd-Partied',
+  ambushed: 'Ambushed',
+};
+
 const el = {
   pillApi: document.getElementById('pill-api'),
   pillFfmpeg: document.getElementById('pill-ffmpeg'),
@@ -50,7 +81,9 @@ const el = {
   // Trends Hero
   trendBadge: document.getElementById('trend-badge'),
   gameFilterPills: document.getElementById('game-filter-pills'),
+  selOutcomeFilter: document.getElementById('sel-outcome-filter'),
   selTrendWindow: document.getElementById('sel-trend-window'),
+  metricPills: document.getElementById('metric-pills'),
   kpiLatest: document.getElementById('kpi-latest'),
   kpiAvg: document.getElementById('kpi-avg'),
   kpiBest: document.getElementById('kpi-best'),
@@ -58,7 +91,18 @@ const el = {
   chartStage: document.getElementById('chart-stage'),
   gradeChart: document.getElementById('grade-chart'),
   chartTooltip: document.getElementById('chart-tooltip'),
+  chartFootnoteLeft: document.getElementById('chart-footnote-left'),
+  drillKicker: document.getElementById('drill-kicker'),
+  btnChangeDrill: document.getElementById('btn-change-drill'),
   focusText: document.getElementById('focus-text'),
+  drillProgressRow: document.getElementById('drill-progress-row'),
+  drillEditor: document.getElementById('drill-editor'),
+  selDrillPreset: document.getElementById('sel-drill-preset'),
+  inpCustomDrill: document.getElementById('inp-custom-drill'),
+  btnSaveDrill: document.getElementById('btn-save-drill'),
+  btnCancelDrill: document.getElementById('btn-cancel-drill'),
+  radarBarsTitle: document.getElementById('radar-bars-title'),
+  mistakeRatesTitle: document.getElementById('mistake-rates-title'),
   habitCount: document.getElementById('habit-count'),
   mistakeBars: document.getElementById('mistake-bars'),
   habitTagsRow: document.getElementById('habit-tags-row'),
@@ -84,6 +128,7 @@ const el = {
   btnPostDiscord: document.getElementById('btn-post-discord'),
   btnDeleteReview: document.getElementById('btn-delete-review'),
   vodPlayer: document.getElementById('vod-player'),
+  revScorecard: document.getElementById('rev-scorecard'),
   revSummary: document.getElementById('rev-summary'),
   revStrengths: document.getElementById('rev-strengths'),
   revFixes: document.getElementById('rev-fixes'),
@@ -110,9 +155,12 @@ const state = {
   },
   ingestOpen: false,
   gameFilter: 'all',
+  outcomeFilter: 'all',
+  chartMetric: 'overall',
   trendWindow: '10',
   runSearch: '',
   games: [],
+  activeDrill: null,
   reviews: [],
   activeReviewId: null,
   activeAnnotatedLeadFrame: null,
@@ -147,12 +195,40 @@ function scoreToGrade(score) {
   return GRADE_ORDER[idx];
 }
 
-function gradeColor(score) {
+function score100ToGrade(s) {
+  if (s === null || s === undefined || Number.isNaN(s)) return '—';
+  const v = Number(s);
+  if (v >= 96) return 'A+';
+  if (v >= 92) return 'A';
+  if (v >= 88) return 'A-';
+  if (v >= 84) return 'B+';
+  if (v >= 80) return 'B';
+  if (v >= 76) return 'B-';
+  if (v >= 72) return 'C+';
+  if (v >= 68) return 'C';
+  if (v >= 63) return 'C-';
+  if (v >= 58) return 'D+';
+  if (v >= 53) return 'D';
+  if (v >= 48) return 'D-';
+  return 'F';
+}
+
+function score100Color(score) {
   if (score === null || score === undefined) return '#8b9bb4';
-  if (score >= 10) return '#34d399'; // A- to A+
-  if (score >= 7) return '#c8ff00';  // B- to B+
-  if (score >= 4) return '#fbbf24';  // C- to C+
-  return '#fb7185';                  // D/F
+  if (score >= 88) return '#34d399'; // A range
+  if (score >= 76) return '#c8ff00'; // B range
+  if (score >= 63) return '#fbbf24'; // C range
+  return '#fb7185';                  // D/F range
+}
+
+function getReviewScore100(r) {
+  if (r.calibratedScore !== undefined && r.calibratedScore !== null) {
+    return Number(r.calibratedScore);
+  }
+  const gs = r.gradeScore !== undefined && r.gradeScore !== null ? Number(r.gradeScore) : gradeToScore(r.grade);
+  if (gs === null) return null;
+  const table = [45, 50, 55, 60, 65, 70, 74, 78, 82, 86, 90, 94, 98];
+  return table[Math.max(0, Math.min(table.length - 1, gs))];
 }
 
 function setIngestOpen(open) {
@@ -292,16 +368,50 @@ function syncWatcherUi() {
 // Data Filtering & Performance Trends Hero
 // ---------------------------------------------------------------------------
 
+function getReviewMetricScore(r, metric = 'overall') {
+  if (metric !== 'overall') {
+    const val = r.rubric?.pillars?.[metric];
+    return typeof val === 'number' ? val : null;
+  }
+  return getReviewScore100(r);
+}
+
+function getFilteredReviews() {
+  let list = state.reviews;
+  if (state.gameFilter !== 'all') {
+    list = list.filter((r) => (r.game || 'Other FPS') === state.gameFilter);
+  }
+  if (state.outcomeFilter === 'losses') {
+    list = list.filter((r) => ['lost_fight', 'bad_drop_unarmed'].includes(r.outcome));
+  } else if (state.outcomeFilter === 'wins') {
+    list = list.filter((r) => ['win_or_clutch', 'survived_reset'].includes(r.outcome));
+  }
+  return list;
+}
+
 function getGameFilteredReviews() {
-  if (state.gameFilter === 'all') return state.reviews;
-  return state.reviews.filter((r) => (r.game || 'Other FPS') === state.gameFilter);
+  return getFilteredReviews();
 }
 
 function getWindowedReviews() {
-  const filtered = getGameFilteredReviews();
+  const filtered = getFilteredReviews();
   if (state.trendWindow === 'all') return filtered;
   const n = Number(state.trendWindow) || 10;
   return filtered.slice(0, n);
+}
+
+function syncMetricPills() {
+  el.metricPills.querySelectorAll('.metric-pill').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.metric === state.chartMetric);
+  });
+  const mLabel = METRIC_LABELS[state.chartMetric] || 'Overall Score';
+  el.chartFootnoteLeft.textContent = `Solid lime: ${mLabel} (0–100 calibrated) · Dashed blue: trend slope`;
+}
+
+function selectChartMetric(metric) {
+  state.chartMetric = metric in METRIC_LABELS ? metric : 'overall';
+  syncMetricPills();
+  renderTrendsHero();
 }
 
 function renderGameFilterPills() {
@@ -340,19 +450,26 @@ function onScopeChanged() {
   renderGameFilterPills();
   renderTrendsHero();
   renderReviewList();
-  el.breakdownScopeNote.textContent =
-    state.gameFilter === 'all' ? 'Showing all games' : `Filtered to ${state.gameFilter}`;
+  const gameTxt = state.gameFilter === 'all' ? 'all games' : state.gameFilter;
+  const outTxt =
+    state.outcomeFilter === 'losses'
+      ? ' · losses only'
+      : state.outcomeFilter === 'wins'
+        ? ' · wins & clutches'
+        : '';
+  el.breakdownScopeNote.textContent = `Showing ${gameTxt}${outTxt}`;
 }
 
 function renderTrendsHero() {
+  syncMetricPills();
   const windowedNewestFirst = getWindowedReviews();
-  // Chronological oldest -> newest for trend chart & momentum calculations
+  // Chronological oldest -> newest (sorted by true recordedAt play date!)
   const chrono = [...windowedNewestFirst].reverse();
   const scored = chrono
     .map((r, idx) => ({
       review: r,
       idx,
-      score: r.gradeScore !== undefined && r.gradeScore !== null ? Number(r.gradeScore) : gradeToScore(r.grade),
+      score: getReviewMetricScore(r, state.chartMetric),
     }))
     .filter((d) => d.score !== null);
 
@@ -361,7 +478,7 @@ function renderTrendsHero() {
   el.btnCoachBriefing.textContent = `✨ Generate Coach Briefing (${btnScope})`;
   el.btnCoachBriefing.disabled = windowedNewestFirst.length < 2;
 
-  // KPIs & Momentum Badge
+  // KPIs & Momentum Badge (continuous calibrated 0-100 points)
   if (scored.length === 0) {
     el.kpiLatest.textContent = '—';
     el.kpiAvg.textContent = '—';
@@ -374,12 +491,12 @@ function renderTrendsHero() {
     const avg = scored.reduce((a, b) => a + b.score, 0) / scored.length;
     const best = Math.max(...scored.map((d) => d.score));
 
-    el.kpiLatest.textContent = latest.review.grade || scoreToGrade(latest.score);
-    el.kpiLatest.style.color = gradeColor(latest.score);
-    el.kpiAvg.textContent = scoreToGrade(avg);
-    el.kpiAvg.style.color = gradeColor(avg);
-    el.kpiBest.textContent = scoreToGrade(best);
-    el.kpiBest.style.color = gradeColor(best);
+    el.kpiLatest.textContent = `${latest.score.toFixed(1)} (${latest.review.grade || score100ToGrade(latest.score)})`;
+    el.kpiLatest.style.color = score100Color(latest.score);
+    el.kpiAvg.textContent = `${avg.toFixed(1)} (${score100ToGrade(avg)})`;
+    el.kpiAvg.style.color = score100Color(avg);
+    el.kpiBest.textContent = `${best.toFixed(1)} (${score100ToGrade(best)})`;
+    el.kpiBest.style.color = score100Color(best);
 
     if (scored.length >= 2) {
       const split = Math.max(1, Math.floor(scored.length / 2));
@@ -387,25 +504,24 @@ function renderTrendsHero() {
       const recent = scored.slice(split);
       const prevAvg = earlier.reduce((a, b) => a + b.score, 0) / earlier.length;
       const recAvg = recent.reduce((a, b) => a + b.score, 0) / recent.length;
-      const diff = recAvg - prevAvg; // in grade steps (3 steps = 1 full letter grade)
-      const letterDiff = diff / 3;
-      const sign = letterDiff >= 0 ? '+' : '';
+      const diff = recAvg - prevAvg;
+      const sign = diff >= 0 ? '+' : '';
 
-      if (diff >= 0.45) {
-        el.kpiDelta.textContent = `▲ ${sign}${letterDiff.toFixed(1)}`;
+      if (diff >= 2.0) {
+        el.kpiDelta.textContent = `▲ ${sign}${diff.toFixed(1)} pts`;
         el.kpiDelta.style.color = '#34d399';
         el.trendBadge.className = 'trend-badge trend-up';
-        el.trendBadge.textContent = `▲ Improving (${scoreToGrade(prevAvg)} → ${scoreToGrade(recAvg)})`;
-      } else if (diff <= -0.45) {
-        el.kpiDelta.textContent = `▼ ${letterDiff.toFixed(1)}`;
+        el.trendBadge.textContent = `▲ Improving (${prevAvg.toFixed(1)} → ${recAvg.toFixed(1)})`;
+      } else if (diff <= -2.0) {
+        el.kpiDelta.textContent = `▼ ${diff.toFixed(1)} pts`;
         el.kpiDelta.style.color = '#fb7185';
         el.trendBadge.className = 'trend-badge trend-down';
-        el.trendBadge.textContent = `▼ Slumping (${scoreToGrade(prevAvg)} → ${scoreToGrade(recAvg)})`;
+        el.trendBadge.textContent = `▼ Slumping (${prevAvg.toFixed(1)} → ${recAvg.toFixed(1)})`;
       } else {
-        el.kpiDelta.textContent = '→ Flat';
+        el.kpiDelta.textContent = `${sign}${diff.toFixed(1)} pts`;
         el.kpiDelta.style.color = '#fbbf24';
         el.trendBadge.className = 'trend-badge trend-steady';
-        el.trendBadge.textContent = `→ Holding Steady (~${scoreToGrade(avg)})`;
+        el.trendBadge.textContent = `→ Holding Steady (~${avg.toFixed(1)})`;
       }
     } else {
       el.kpiDelta.textContent = '1 run';
@@ -423,17 +539,19 @@ function renderGradeChart(scored) {
   const svg = el.gradeChart;
   const W = 640;
   const H = 215;
-  const padL = 34;
+  const padL = 42;
   const padR = 18;
   const padT = 18;
   const padB = 28;
   const plotW = W - padL - padR;
   const plotH = H - padT - padB;
+  const Y_MIN = 45;
+  const Y_MAX = 100;
 
   if (scored.length === 0) {
     svg.innerHTML = `
       <text x="${W / 2}" y="${H / 2}" text-anchor="middle" fill="#64748b" font-size="13">
-        Review 2+ clips to plot your grade trajectory over time
+        Review 2+ clips to plot your calibrated score trajectory over time
       </text>
     `;
     return;
@@ -441,14 +559,17 @@ function renderGradeChart(scored) {
 
   const xFor = (i) =>
     scored.length === 1 ? padL + plotW / 2 : padL + (i / (scored.length - 1)) * plotW;
-  const yFor = (score) => padT + (1 - score / 12) * plotH;
+  const yFor = (score) => {
+    const clamped = Math.max(Y_MIN, Math.min(Y_MAX, score));
+    return padT + (1 - (clamped - Y_MIN) / (Y_MAX - Y_MIN)) * plotH;
+  };
 
-  // Horizontal gridlines for A (11), B (8), C (5), D (2)
+  // Horizontal gridlines at calibrated A / B / C / D bands
   const gridLevels = [
-    { label: 'A', score: 11 },
-    { label: 'B', score: 8 },
-    { label: 'C', score: 5 },
-    { label: 'D', score: 2 },
+    { label: 'A 92', score: 92 },
+    { label: 'B 82', score: 82 },
+    { label: 'C 70', score: 70 },
+    { label: 'D 56', score: 56 },
   ];
 
   let out = `
@@ -463,7 +584,7 @@ function renderGradeChart(scored) {
   for (const g of gridLevels) {
     const y = yFor(g.score).toFixed(1);
     out += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="#1f2937" stroke-dasharray="3 4" />`;
-    out += `<text x="${padL - 8}" y="${Number(y) + 4}" text-anchor="end" fill="#64748b" font-size="11" font-weight="700">${g.label}</text>`;
+    out += `<text x="${padL - 7}" y="${Number(y) + 4}" text-anchor="end" fill="#64748b" font-size="10.5" font-weight="700">${g.label}</text>`;
   }
 
   const pts = scored.map((d, i) => ({ x: xFor(i), y: yFor(d.score), ...d }));
@@ -491,17 +612,18 @@ function renderGradeChart(scored) {
     if (denom > 0) {
       const slope = (n * sumXY - sumX * sumY) / denom;
       const intercept = (sumY - slope * sumX) / n;
-      const yStart = yFor(Math.max(0, Math.min(12, intercept)));
-      const yEnd = yFor(Math.max(0, Math.min(12, intercept + slope * (n - 1))));
+      const yStart = yFor(intercept);
+      const yEnd = yFor(intercept + slope * (n - 1));
       out += `<line x1="${pts[0].x.toFixed(1)}" y1="${yStart.toFixed(1)}" x2="${pts[n - 1].x.toFixed(1)}" y2="${yEnd.toFixed(1)}" stroke="#38bdf8" stroke-width="2" stroke-dasharray="6 5" opacity="0.8" />`;
     }
   }
 
-  // X-axis run labels (oldest -> newest)
+  // X-axis run labels (oldest -> newest by true recordedAt play date)
   const labelStep = pts.length <= 10 ? 1 : Math.ceil(pts.length / 8);
   pts.forEach((p, i) => {
     if (i % labelStep === 0 || i === pts.length - 1) {
-      const shortDate = (p.review.createdAt || '').slice(5, 10) || `#${i + 1}`;
+      const dateStr = p.review.recordedAt || p.review.createdAt || '';
+      const shortDate = dateStr.slice(5, 10) || `#${i + 1}`;
       out += `<text x="${p.x.toFixed(1)}" y="${H - 6}" text-anchor="middle" fill="#64748b" font-size="10.5">${escapeHtml(shortDate)}</text>`;
     }
   });
@@ -509,7 +631,7 @@ function renderGradeChart(scored) {
   // Clickable Dots
   pts.forEach((p, i) => {
     const isActive = p.review.id === state.activeReviewId;
-    const col = gradeColor(p.score);
+    const col = score100Color(p.score);
     if (isActive) {
       out += `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="10.5" fill="none" stroke="${col}" stroke-width="2" opacity="0.55" />`;
     }
@@ -523,14 +645,19 @@ function renderGradeChart(scored) {
     const idx = Number(dot.getAttribute('data-idx'));
     const p = pts[idx];
     dot.addEventListener('mouseenter', (ev) => {
+      const mLabel = METRIC_LABELS[state.chartMetric] || 'Score';
+      const outMeta = OUTCOME_LABELS[p.review.outcome];
+      const outTag = outMeta ? ` · ${outMeta.text}` : '';
+      const playDate = p.review.recordedAt || p.review.createdAt || '';
       el.chartTooltip.innerHTML = `
-        <strong>${escapeHtml(p.review.grade || '—')} · ${escapeHtml(p.review.title || p.review.fileName)}</strong><br/>
-        <span style="color:#94a3b8">${escapeHtml(p.review.game || 'FPS')} · ${escapeHtml(p.review.createdAt || '')}</span>
+        <strong>${mLabel}: ${p.score.toFixed(1)}/100 (${score100ToGrade(p.score)})</strong><br/>
+        <span>${escapeHtml(p.review.title || p.review.fileName)}</span><br/>
+        <span style="color:#94a3b8">${escapeHtml(p.review.game || 'FPS')}${outTag} · ${escapeHtml(playDate)}</span>
       `;
       el.chartTooltip.classList.remove('hidden');
       const rect = el.chartStage.getBoundingClientRect();
-      const left = Math.min(rect.width - 230, Math.max(8, ev.clientX - rect.left + 12));
-      const top = Math.max(8, ev.clientY - rect.top - 52);
+      const left = Math.min(rect.width - 245, Math.max(8, ev.clientX - rect.left + 12));
+      const top = Math.max(8, ev.clientY - rect.top - 64);
       el.chartTooltip.style.left = `${left}px`;
       el.chartTooltip.style.top = `${top}px`;
     });
@@ -543,90 +670,175 @@ function renderGradeChart(scored) {
   });
 }
 
+function renderActiveDrillCard() {
+  const d = state.activeDrill;
+  if (!d) {
+    el.drillKicker.textContent = '🎯 ACTIVE DRILL';
+    el.focusText.textContent = 'Review a couple of clips to set your active drill.';
+    el.drillProgressRow.classList.add('hidden');
+    return;
+  }
+  const modeTag = d.mode === 'auto' ? 'AUTO' : d.mode === 'custom' ? 'CUSTOM' : 'LOCKED';
+  el.drillKicker.textContent = `🎯 ACTIVE DRILL · ${d.label.toUpperCase()} (${modeTag})`;
+  el.focusText.textContent = d.cue;
+
+  if (d.applicableCount > 0) {
+    const pct = d.passRatePct ?? 0;
+    const gradBtn = d.readyToGraduate
+      ? `<button id="btn-graduate-drill" class="btn btn-primary btn-sm" type="button">🎓 Graduate → ${escapeHtml(d.nextPillarLabel)}</button>`
+      : '';
+    el.drillProgressRow.innerHTML = `
+      <div class="drill-bar-wrap">
+        <span><strong>${d.passedCount}/${d.applicableCount}</strong> passed (${pct}%)</span>
+        <div class="drill-bar-track"><div class="drill-bar-fill" style="width:${pct}%"></div></div>
+      </div>
+      ${gradBtn}
+    `;
+    el.drillProgressRow.classList.remove('hidden');
+    const gBtn = document.getElementById('btn-graduate-drill');
+    if (gBtn) {
+      gBtn.addEventListener('click', () => saveActiveDrill('preset', d.nextPillar, ''));
+    }
+  } else {
+    el.drillProgressRow.innerHTML = '<span class="muted">Play &amp; clip a fight to start tracking your drill pass rate.</span>';
+    el.drillProgressRow.classList.remove('hidden');
+  }
+}
+
+async function saveActiveDrill(mode, pillar, customCue) {
+  const res = await fetch('/api/drill', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ mode, pillar, customCue }),
+  });
+  const data = await res.json();
+  if (data.ok && data.activeDrill) {
+    state.activeDrill = data.activeDrill;
+    el.drillEditor.classList.add('hidden');
+    renderActiveDrillCard();
+  }
+}
+
 function renderHabitRadar(chronoReviews) {
+  renderActiveDrillCard();
   if (!chronoReviews.length) {
-    el.focusText.textContent = 'Review a couple of clips to surface your top recurring habit.';
-    el.mistakeBars.innerHTML = '<span class="muted">No mistake breakdown yet.</span>';
+    el.mistakeBars.innerHTML = '<span class="muted">No skill rubric data yet.</span>';
     el.habitTagsRow.innerHTML = '';
     return;
   }
 
-  // Split chronological list into earlier half vs recent half for mistake trend arrows
-  const split = Math.floor(chronoReviews.length / 2);
-  const earlier = chronoReviews.slice(0, split);
-  const recent = chronoReviews.slice(split);
+  const calibratedRuns = chronoReviews.filter((r) => r.rubric && r.rubric.pillars);
+  const split = Math.floor(calibratedRuns.length / 2);
 
-  const countCats = (arr) => {
-    const map = {};
-    for (const r of arr) {
-      for (const m of r.moments || []) {
-        if (m.severity === 'mistake' && m.category) {
-          map[m.category] = (map[m.category] || 0) + 1;
-        }
-      }
-    }
-    return map;
-  };
+  if (calibratedRuns.length > 0) {
+    el.radarBarsTitle.textContent = 'Calibrated Skill Pillars (Click Any Pillar to Plot)';
+    const pillarsMeta = [
+      { key: 'positioning', label: 'Positioning & Cover' },
+      { key: 'aim_peeks', label: 'Aim & Peeks' },
+      { key: 'shields_reloads', label: 'Shields & Reloads' },
+      { key: 'game_sense', label: 'Game Sense' },
+    ];
+    const earlier = calibratedRuns.slice(0, split);
+    const recent = calibratedRuns.slice(split);
 
-  const totalCats = countCats(chronoReviews);
-  const earlyCats = countCats(earlier);
-  const recCats = countCats(recent);
+    const avgFor = (arr, key) => {
+      const vals = arr.map((r) => r.rubric?.pillars?.[key]).filter((v) => typeof v === 'number');
+      if (!vals.length) return null;
+      return vals.reduce((a, b) => a + b, 0) / vals.length;
+    };
 
-  const sortedCats = Object.entries(totalCats).sort((a, b) => b[1] - a[1]).slice(0, 5);
-  const maxCat = sortedCats[0]?.[1] || 1;
+    const rows = pillarsMeta
+      .map((pm) => {
+        const avg = avgFor(calibratedRuns, pm.key);
+        const eAvg = avgFor(earlier, pm.key);
+        const rAvg = avgFor(recent, pm.key);
+        return { ...pm, avg, diff: eAvg !== null && rAvg !== null ? rAvg - eAvg : null };
+      })
+      .filter((r) => r.avg !== null);
 
-  if (!sortedCats.length) {
-    el.mistakeBars.innerHTML = '<span class="muted">No mistakes logged in this window.</span>';
-  } else {
-    el.mistakeBars.innerHTML = sortedCats
-      .map(([cat, count]) => {
-        const pct = Math.max(8, Math.round((count / maxCat) * 100));
+    rows.sort((a, b) => a.avg - b.avg);
+
+    el.mistakeBars.innerHTML = rows
+      .map((r) => {
+        const pct = Math.max(8, Math.min(100, Math.round(r.avg)));
+        const col = score100Color(r.avg);
         let deltaHtml = '<span class="delta-flat">→</span>';
-        if (earlier.length > 0 && recent.length > 0) {
-          const eRate = (earlyCats[cat] || 0) / earlier.length;
-          const rRate = (recCats[cat] || 0) / recent.length;
-          if (rRate < eRate - 0.15) {
-            deltaHtml = '<span class="delta-good" title="Fewer mistakes in recent runs">▼</span>';
-          } else if (rRate > eRate + 0.15) {
-            deltaHtml = '<span class="delta-bad" title="More mistakes in recent runs">▲</span>';
-          }
+        if (r.diff !== null && Math.abs(r.diff) >= 1.5) {
+          deltaHtml =
+            r.diff > 0
+              ? `<span class="delta-good" title="Improving in recent runs">▲+${r.diff.toFixed(0)}</span>`
+              : `<span class="delta-bad" title="Dipping in recent runs">▼${r.diff.toFixed(0)}</span>`;
         }
+        const activeCls = state.chartMetric === r.key ? 'active-pillar' : '';
         return `
-          <div class="mbar-row">
-            <span class="mbar-label">${escapeHtml(cat)}</span>
-            <div class="mbar-track"><div class="mbar-fill" style="width:${pct}%"></div></div>
-            <span class="mbar-val">${count}× ${deltaHtml}</span>
+          <div class="mbar-row clickable ${activeCls}" data-pillar="${r.key}" title="Click to plot ${escapeHtml(r.label)} over time">
+            <span class="mbar-label">${escapeHtml(r.label)}</span>
+            <div class="mbar-track"><div class="mbar-fill-skill" style="width:${pct}%;background:${col}"></div></div>
+            <span class="mbar-val"><strong>${r.avg.toFixed(0)}</strong> ${deltaHtml}</span>
           </div>
         `;
       })
       .join('');
-  }
 
-  // Habit tag frequency across window
-  const tagCounts = {};
-  for (const r of chronoReviews) {
-    for (const t of r.habitTags || []) {
-      const k = String(t).trim().toLowerCase();
-      if (k) tagCounts[k] = (tagCounts[k] || 0) + 1;
-    }
-  }
-  const topTags = Object.entries(tagCounts).sort((a, b) => b[1] - a[1]).slice(0, 6);
-  el.habitTagsRow.innerHTML = topTags
-    .map(([tag, c]) => `<span class="habit-chip">#${escapeHtml(tag)} (<strong>${c}</strong>)</span>`)
-    .join('');
-
-  // #1 Focus Callout: pick top recurring tag + latest concrete fix
-  const newestReview = chronoReviews[chronoReviews.length - 1];
-  const latestFix = (newestReview?.topFixes || [])[0] || '';
-  if (topTags.length > 0) {
-    const [topTag, topCount] = topTags[0];
-    el.focusText.innerHTML = `<strong>#${escapeHtml(topTag)}</strong> flagged in <strong>${topCount}</strong> of ${chronoReviews.length} runs.${
-      latestFix ? ` Latest cue: ${escapeHtml(latestFix)}` : ''
-    }`;
-  } else if (latestFix) {
-    el.focusText.textContent = latestFix;
+    el.mistakeBars.querySelectorAll('.mbar-row.clickable').forEach((row) => {
+      row.addEventListener('click', () => {
+        const pk = row.getAttribute('data-pillar');
+        selectChartMetric(state.chartMetric === pk ? 'overall' : pk);
+      });
+    });
   } else {
-    el.focusText.textContent = 'Keep stacking clips to pinpoint recurring habits.';
+    el.radarBarsTitle.textContent = 'Calibrated Skill Pillars';
+    el.mistakeBars.innerHTML = '<span class="muted">No calibrated rubric runs yet.</span>';
+  }
+
+  // Calibrated Mistake Rates (% of fights where binary detector >= 0.60)
+  const mistakeRuns = chronoReviews.filter((r) => r.mistakes && Object.keys(r.mistakes).length > 0);
+  if (mistakeRuns.length > 0) {
+    el.mistakeRatesTitle.textContent = 'Calibrated Mistake Rates (% of Fights)';
+    const mSplit = Math.floor(mistakeRuns.length / 2);
+    const mEarlier = mistakeRuns.slice(0, mSplit);
+    const mRecent = mistakeRuns.slice(mSplit);
+
+    const rateFor = (arr, k) => {
+      if (!arr.length) return 0;
+      const hits = arr.filter((r) => Number(r.mistakes?.[k] || 0) >= 0.6).length;
+      return Math.round((100 * hits) / arr.length);
+    };
+
+    const mRows = Object.entries(MISTAKE_LABELS)
+      .map(([k, label]) => {
+        const pct = rateFor(mistakeRuns, k);
+        const ePct = mEarlier.length ? rateFor(mEarlier, k) : null;
+        const rPct = mRecent.length ? rateFor(mRecent, k) : null;
+        return { k, label, pct, diff: ePct !== null && rPct !== null ? rPct - ePct : null };
+      })
+      .filter((x) => x.pct > 0)
+      .sort((a, b) => b.pct - a.pct);
+
+    el.habitTagsRow.innerHTML = mRows.length
+      ? mRows
+          .map((x) => {
+            let arrow = '';
+            if (x.diff !== null && Math.abs(x.diff) >= 15) {
+              arrow = x.diff < 0 ? ' <span class="delta-good">▼</span>' : ' <span class="delta-bad">▲</span>';
+            }
+            return `<span class="habit-chip">${escapeHtml(x.label)} <strong>${x.pct}%</strong>${arrow}</span>`;
+          })
+          .join('')
+      : '<span class="muted">Clean window — no recurring failure modes flagged!</span>';
+  } else {
+    el.mistakeRatesTitle.textContent = 'Top Recurring Habit Tags';
+    const tagCounts = {};
+    for (const r of chronoReviews) {
+      for (const t of r.habitTags || []) {
+        const k = String(t).trim().toLowerCase();
+        if (k) tagCounts[k] = (tagCounts[k] || 0) + 1;
+      }
+    }
+    const topTags = Object.entries(tagCounts).sort((a, b) => b[1] - a[1]).slice(0, 6);
+    el.habitTagsRow.innerHTML = topTags
+      .map(([tag, c]) => `<span class="habit-chip">#${escapeHtml(tag)} (<strong>${c}</strong>)</span>`)
+      .join('');
   }
 }
 
@@ -686,6 +898,7 @@ async function loadReviews(selectId = null, { background = false } = {}) {
 
   state.reviews = nextReviews;
   state.games = data.games || [];
+  if (data.activeDrill) state.activeDrill = data.activeDrill;
 
   renderGameFilterPills();
   renderTrendsHero();
@@ -708,14 +921,19 @@ function buildReviewTocItem(r) {
   const item = document.createElement('div');
   item.className = `review-item ${r.id === state.activeReviewId ? 'active' : ''}`;
   item.dataset.reviewId = r.id;
+  const scoreTxt = r.isCalibrated && r.calibratedScore != null ? `${Math.round(r.calibratedScore)} · ` : '';
+  const outMeta = OUTCOME_LABELS[r.outcome];
+  const outChip = outMeta ? `<span class="outcome-chip ${outMeta.cls}">${outMeta.text}</span>` : '';
+  const playDate = r.recordedAt || r.createdAt || '';
   item.innerHTML = `
     <div class="review-item-top">
       <span>${escapeHtml(r.title || r.fileName)}</span>
-      <span class="mini-grade">${escapeHtml(r.grade || '—')}</span>
+      <span class="mini-grade">${scoreTxt}${escapeHtml(r.grade || '—')}</span>
     </div>
     <div class="review-item-meta">
       <span class="game-chip">${escapeHtml(r.game || 'FPS')}</span>
-      <span>${escapeHtml(r.createdAt || '')} · ${fmtDuration(r.durationSeconds)}</span>
+      ${outChip}
+      <span>${escapeHtml(playDate)} · ${fmtDuration(r.durationSeconds)}</span>
     </div>
   `;
   item.addEventListener('click', () => openReview(r.id));
@@ -782,9 +1000,41 @@ async function openReview(reviewId) {
   el.emptyStage.classList.add('hidden');
   el.activeReview.classList.remove('hidden');
 
-  el.revGrade.textContent = rev.grade || '—';
+  el.revGrade.textContent =
+    rev.isCalibrated && rev.calibratedScore != null
+      ? `${rev.grade || '—'} · ${rev.calibratedScore.toFixed(1)}`
+      : rev.grade || '—';
   el.revTitle.textContent = rev.title || rev.fileName;
-  el.revMeta.textContent = `${rev.game || 'FPS'} · ${rev.fileName} · ${fmtDuration(rev.durationSeconds)} · ${rev.model || 'Gemini 4'}${rev.usedAgentic ? ' · Agentic Video ✓' : ''}`;
+  el.revMeta.textContent = `${rev.game || 'FPS'} · ${rev.fileName} · ${fmtDuration(rev.durationSeconds)} · ${rev.model || 'Gemini 4'}${rev.usedAgentic ? ' · Agentic Video ✓' : ''}${rev.isCalibrated ? ' · Calibrated ✓' : ''}`;
+
+  if (rev.rubric && rev.rubric.pillars) {
+    const p = rev.rubric.pillars;
+    const pills = [
+      ['Cover', p.positioning],
+      ['Aim', p.aim_peeks],
+      ['Shields', p.shields_reloads],
+      ['Game Sense', p.game_sense],
+    ]
+      .filter(([, v]) => typeof v === 'number')
+      .map(([lbl, v]) => `<span class="sc-pill">${lbl} <strong style="color:${score100Color(v)}">${Math.round(v)}</strong></span>`)
+      .join('');
+    const outMeta = OUTCOME_LABELS[rev.outcome];
+    const ctxTxt = CONTEXT_LABELS[rev.fightContext] || '';
+    const outPill = outMeta ? `<span class="outcome-chip ${outMeta.cls}">${outMeta.text}${ctxTxt ? ` · ${ctxTxt}` : ''}</span>` : '';
+    const de = rev.drillEval || rev.rubric.drill;
+    let drillPill = '';
+    if (de && de.status) {
+      const dTxt = de.status === 'passed' ? '🎯 Drill ✅' : de.status === 'missed' ? '🎯 Drill ❌' : '🎯 Drill N/A';
+      const dCls = de.status === 'passed' ? 'outcome-win' : de.status === 'missed' ? 'outcome-loss' : 'outcome-neutral';
+      drillPill = `<span class="outcome-chip ${dCls}" title="${escapeHtml(de.cue || '')}">${dTxt}</span>`;
+    }
+    el.revScorecard.innerHTML = `<span class="sc-badge">✓ Calibrated (${rev.rubric.overall.toFixed(1)}/100)</span>${pills}${outPill}${drillPill}`;
+    el.revScorecard.classList.remove('hidden');
+  } else {
+    el.revScorecard.classList.add('hidden');
+    el.revScorecard.innerHTML = '';
+  }
+
   el.revSummary.textContent = rev.summary || '';
 
   el.revStrengths.innerHTML = (rev.strengths || []).map((s) => `<li>${escapeHtml(s)}</li>`).join('') || '<li>—</li>';
@@ -1072,10 +1322,42 @@ el.selDiscord.addEventListener('change', () => {
   syncDiscordSelect();
 });
 
+el.selOutcomeFilter.addEventListener('change', () => {
+  state.outcomeFilter = el.selOutcomeFilter.value;
+  onScopeChanged();
+});
+
 el.selTrendWindow.addEventListener('change', () => {
   state.trendWindow = el.selTrendWindow.value;
   el.briefingBox.classList.add('hidden');
   renderTrendsHero();
+});
+
+el.metricPills.querySelectorAll('.metric-pill').forEach((btn) => {
+  btn.addEventListener('click', () => selectChartMetric(btn.dataset.metric));
+});
+
+el.btnChangeDrill.addEventListener('click', () => {
+  const isHidden = el.drillEditor.classList.toggle('hidden');
+  if (!isHidden && state.activeDrill) {
+    const d = state.activeDrill;
+    el.selDrillPreset.value = d.mode === 'auto' ? 'auto' : d.mode === 'custom' ? 'custom' : d.pillar;
+    el.inpCustomDrill.value = d.mode === 'custom' ? d.cue : '';
+    el.inpCustomDrill.classList.toggle('hidden', el.selDrillPreset.value !== 'custom');
+  }
+});
+
+el.selDrillPreset.addEventListener('change', () => {
+  el.inpCustomDrill.classList.toggle('hidden', el.selDrillPreset.value !== 'custom');
+});
+
+el.btnCancelDrill.addEventListener('click', () => el.drillEditor.classList.add('hidden'));
+
+el.btnSaveDrill.addEventListener('click', () => {
+  const v = el.selDrillPreset.value;
+  if (v === 'auto') saveActiveDrill('auto', '', '');
+  else if (v === 'custom') saveActiveDrill('custom', '', el.inpCustomDrill.value.trim());
+  else saveActiveDrill('preset', v, '');
 });
 
 el.inpRunFilter.addEventListener('input', () => {

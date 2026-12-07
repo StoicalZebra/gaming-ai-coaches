@@ -43,6 +43,7 @@ DATA_DIR = ROOT_DIR / "data"
 UPLOADS_DIR = ROOT_DIR / "uploads"
 FRAMES_DIR = DATA_DIR / "frames"
 REVIEWS_FILE = DATA_DIR / "reviews.json"
+DRILL_STATE_FILE = DATA_DIR / "drill_state.json"
 ENV_PATH = ROOT_DIR / ".env"
 
 DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -50,8 +51,164 @@ UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
 FRAMES_DIR.mkdir(parents=True, exist_ok=True)
 
 INTERACTIONS_URL = "https://generativelanguage.googleapis.com/v1/interactions"
+DECISIONS_URL = "https://generativelanguage.googleapis.com/v1beta/decisions"
 FILES_UPLOAD_URL = "https://generativelanguage.googleapis.com/upload/v1beta/files"
 FILES_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
+
+FPS_RUBRIC_QUESTIONS: Dict[str, Dict[str, Any]] = {
+    "overall": {
+        "type": "score",
+        "instructions": "Rate the player's overall tactical FPS execution in this gameplay clip.",
+        "criteria": [
+            "0 - Severe errors: died unnecessarily from major positioning, awareness, or loadout mistakes with little positive play.",
+            "1 - Below average: multiple avoidable positioning, healing, or peek mistakes outweighed positive moments.",
+            "2 - Solid / average: mixed execution with clear good plays alongside 1-2 costly avoidable mistakes.",
+            "3 - Strong: disciplined positioning, good aim/peeks, and smart fight management with only minor flaws.",
+            "4 - Elite: textbook cover, crisp aim/peeks, clean resets, and dominant decision-making throughout.",
+        ],
+    },
+    "positioning": {
+        "type": "score",
+        "instructions": "Rate the player's positioning, cover discipline, high-ground usage, and line-of-sight control.",
+        "criteria": [
+            "0 - Constantly exposed in open ground or bad angles without using nearby cover.",
+            "1 - Frequently overextended or stayed stationary in poor cover while taking avoidable damage.",
+            "2 - Used cover inconsistently; broke line of sight at times but took risky exposed positions.",
+            "3 - Consistently played around hard cover, off-angles, or high ground with minor slips.",
+            "4 - Textbook cover discipline, strong rotations, and superior positioning throughout.",
+        ],
+    },
+    "aim_peeks": {
+        "type": "score",
+        "instructions": "Rate the player's crosshair placement, peek timing, target tracking, and combat commitment.",
+        "criteria": [
+            "0 - Poor aim/tracking, wide dry-peeks, or fighting unarmed/unprepared.",
+            "1 - Shaky tracking or repeated wide peeks that surrendered first-shot advantage.",
+            "2 - Serviceable aim and peeks with a mix of solid hits and sloppy engagements.",
+            "3 - Clean tracking, smart peek timing, and decisive commitment in duels.",
+            "4 - Crisp crosshair placement, tight peeks, and clinical target tracking.",
+        ],
+    },
+    "shields_reloads": {
+        "type": "score",
+        "instructions": "Rate the player's shield/health healing, armor-swap discipline, and weapon reload timing.",
+        "criteria": [
+            "0 - Ignored critical health/shields or empty mags while re-peeking or looting in danger.",
+            "1 - Delayed heals/reloads or skipped obvious armor swaps, leaving themselves vulnerable.",
+            "2 - Reset shields/ammo at times, but had at least one risky unhealed or half-empty moment.",
+            "3 - Good reset discipline; healed and reloaded behind cover before most re-engagements.",
+            "4 - Flawless shield/health management, instant swaps, and clean reload timing.",
+        ],
+    },
+    "game_sense": {
+        "type": "score",
+        "instructions": "Rate the player's situational awareness: flanks, third parties, ring/objective timing, and knowing when to disengage.",
+        "criteria": [
+            "0 - Tunnel-visioned; walked into traps, ring damage, or obvious flanks with no reaction.",
+            "1 - Slow to read threats, third parties, or objective/ring pressure.",
+            "2 - Basic awareness; reacted to immediate threats but missed secondary cues or greedily overstayed.",
+            "3 - Good threat reading, timely disengages, and solid objective/ring awareness.",
+            "4 - Exceptional foresight, proactive rotations, and crisp disengage/commit judgment.",
+        ],
+    },
+}
+
+FPS_OUTCOME_AND_CONTEXT_QUESTIONS: Dict[str, Dict[str, Any]] = {
+    "clip_outcome": {
+        "type": "choice",
+        "instructions": "What was the primary outcome of the main fight or moment in this FPS clip?",
+        "criteria": {
+            "bad_drop_unarmed": "Landed contested/unarmed or died before having a real playable fight.",
+            "lost_fight": "Player was eliminated or clearly lost the primary engagement.",
+            "survived_reset": "Player disengaged, survived, or reset without winning a decisive fight.",
+            "win_or_clutch": "Player won the primary engagement, clutched a fight, or secured an elimination/victory.",
+        },
+    },
+    "fight_context": {
+        "type": "choice",
+        "instructions": "What was the tactical context of the main engagement?",
+        "criteria": {
+            "ambushed": "Player was caught by surprise or shot first from an unseen angle.",
+            "fair_1v1": "Roughly even fight or standard squad skirmish with playable cover/weapons.",
+            "outnumbered": "Player fought 1v2, 1v3, or at a clear numeric/gear disadvantage.",
+            "third_partied": "Another team or ring/zone pressure intervened during or right after a fight.",
+        },
+    },
+}
+
+FPS_MISTAKE_DETECTOR_QUESTIONS: Dict[str, Dict[str, Any]] = {
+    "err_exposed_in_open": {
+        "type": "noul",
+        "instructions": "Did the player take avoidable damage by fighting or standing exposed in open ground instead of using nearby hard cover?",
+        "criteria": {
+            "true_description": "Player stayed in open ground, open water, or away from cover while taking fire.",
+            "false_description": "Player consistently played near hard cover or broke line of sight promptly.",
+        },
+    },
+    "err_late_heal_or_swap": {
+        "type": "noul",
+        "instructions": "Did the player delay healing/shields or skip an obvious armor swap while low on health/shields?",
+        "criteria": {
+            "true_description": "Player re-peeked, pushed, or looted at low HP/shields instead of healing or swapping first.",
+            "false_description": "Player healed/swapped cleanly behind cover or was already healthy.",
+        },
+    },
+    "err_wide_dry_peek": {
+        "type": "noul",
+        "instructions": "Did the player make an overly wide peek or repeatedly dry-peek a held enemy angle?",
+        "criteria": {
+            "true_description": "Player swung wide into enemy crosshairs or re-peeked a pre-aimed angle predictably.",
+            "false_description": "Player used tight peeks, off-angles, utility, or did not make a bad wide peek.",
+        },
+    },
+    "err_reloaded_exposed": {
+        "type": "noul",
+        "instructions": "Did the player reload in the open or re-engage with a nearly empty magazine when they had time to reload safely?",
+        "criteria": {
+            "true_description": "Player got caught reloading out of cover or entered a duel with a half-empty mag unnecessarily.",
+            "false_description": "Player managed reloads behind cover or ammo was not an issue.",
+        },
+    },
+    "err_greed_looting": {
+        "type": "noul",
+        "instructions": "Did the player overstay in a loot menu/deathbox/container while vulnerable to enemies or while unhealed?",
+        "criteria": {
+            "true_description": "Player spent risky time looting while low HP or exposed to threats.",
+            "false_description": "Player looted safely/quickly or no risky looting occurred.",
+        },
+    },
+    "err_missed_flank_ring": {
+        "type": "noul",
+        "instructions": "Did the player get caught off-guard by a flank, third party, or avoidable ring/zone damage?",
+        "criteria": {
+            "true_description": "Player showed tunnel vision and took avoidable damage from a flank, third party, or closing zone.",
+            "false_description": "Player tracked threats and zone positioning well.",
+        },
+    },
+}
+
+DRILL_PRESETS: Dict[str, Dict[str, str]] = {
+    "positioning": {
+        "pillar": "positioning",
+        "label": "Positioning & Cover",
+        "cue": "Always play within one stride of hard cover and break line of sight the instant your shields crack.",
+    },
+    "shields_reloads": {
+        "pillar": "shields_reloads",
+        "label": "Shields & Reloads",
+        "cue": "Heal, armor-swap, and reload behind hard cover before re-peeking or looting.",
+    },
+    "aim_peeks": {
+        "pillar": "aim_peeks",
+        "label": "Aim & Peeks",
+        "cue": "Keep crosshair at head/chest height and avoid wide dry-peeking held angles without cover or utility.",
+    },
+    "game_sense": {
+        "pillar": "game_sense",
+        "label": "Game Sense",
+        "cue": "Check flanks, third-party audio, and ring/zone edges before committing or looting.",
+    },
+}
 
 VIDEO_EXTENSIONS = {".mp4", ".mov", ".mkv", ".webm", ".m4v"}
 
@@ -230,11 +387,191 @@ def detect_game_name(file_name: str = "", title: str = "") -> str:
     return "Other FPS"
 
 
+def rubric_raw_to_100(raw_0_to_4: float) -> float:
+    """Maps calibrated 0.0-4.0 expected rubric score onto an intuitive 45-99 scale."""
+    x = max(0.0, min(4.0, float(raw_0_to_4)))
+    anchors = [(0.0, 45.0), (1.0, 63.0), (2.0, 77.0), (3.0, 89.0), (4.0, 99.0)]
+    for i in range(len(anchors) - 1):
+        x0, y0 = anchors[i]
+        x1, y1 = anchors[i + 1]
+        if x <= x1:
+            t = (x - x0) / (x1 - x0)
+            return round(y0 + t * (y1 - y0), 1)
+    return 99.0
+
+
+def score100_to_grade(score_100: float) -> str:
+    s = float(score_100)
+    if s >= 96:
+        return "A+"
+    if s >= 92:
+        return "A"
+    if s >= 88:
+        return "A-"
+    if s >= 84:
+        return "B+"
+    if s >= 80:
+        return "B"
+    if s >= 76:
+        return "B-"
+    if s >= 72:
+        return "C+"
+    if s >= 68:
+        return "C"
+    if s >= 63:
+        return "C-"
+    if s >= 58:
+        return "D+"
+    if s >= 53:
+        return "D"
+    if s >= 48:
+        return "D-"
+    return "F"
+
+
+def grade_score_to_approx_100(grade_score: Optional[int]) -> Optional[float]:
+    if grade_score is None:
+        return None
+    table = [45.0, 50.0, 55.0, 60.0, 65.0, 70.0, 74.0, 78.0, 82.0, 86.0, 90.0, 94.0, 98.0]
+    idx = max(0, min(len(table) - 1, int(grade_score)))
+    return table[idx]
+
+
+def extract_recorded_at(file_name: str = "", video_path: str = "", fallback_created_at: str = "") -> str:
+    """
+    Extracts true gameplay capture timestamp (YYYY-MM-DD HH:MM) from Xbox/OBS filenames
+    (e.g. 'Apex Legends-2026_08_25-18-23-26.mp4'), falling back to file mtime, then createdAt.
+    """
+    m = re.search(r"(20\d{2})[_-](\d{2})[_-](\d{2})[T _-](\d{2})[_-](\d{2})", file_name or "")
+    if m:
+        y, mo, d, hh, mm = (int(m.group(i)) for i in range(1, 6))
+        if 2015 <= y <= 2035 and 1 <= mo <= 12 and 1 <= d <= 31 and 0 <= hh <= 23 and 0 <= mm <= 59:
+            return f"{y:04d}-{mo:02d}-{d:02d} {hh:02d}:{mm:02d}"
+    if video_path:
+        try:
+            p = Path(video_path)
+            if p.is_file():
+                st = p.stat()
+                return time.strftime("%Y-%m-%d %H:%M", time.localtime(st.st_mtime))
+        except OSError:
+            pass
+    return fallback_created_at or time.strftime("%Y-%m-%d %H:%M")
+
+
+def load_drill_state() -> Dict[str, Any]:
+    if not DRILL_STATE_FILE.exists():
+        return {"mode": "auto", "pillar": "", "customCue": ""}
+    try:
+        data = json.loads(DRILL_STATE_FILE.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            return {
+                "mode": str(data.get("mode") or "auto"),
+                "pillar": str(data.get("pillar") or ""),
+                "customCue": str(data.get("customCue") or "").strip(),
+            }
+    except Exception:
+        pass
+    return {"mode": "auto", "pillar": "", "customCue": ""}
+
+
+def save_drill_state(mode: str = "auto", pillar: str = "", custom_cue: str = "") -> Dict[str, Any]:
+    state = {
+        "mode": mode if mode in ("auto", "preset", "custom") else "auto",
+        "pillar": pillar if pillar in DRILL_PRESETS else "",
+        "customCue": custom_cue.strip()[:220],
+    }
+    try:
+        DRILL_STATE_FILE.write_text(json.dumps(state, indent=2), encoding="utf-8")
+    except OSError:
+        pass
+    return state
+
+
+def get_active_drill(enriched_reviews: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Resolves the active coaching drill (auto = lowest calibrated pillar, or user preset/custom) + progress."""
+    cfg = load_drill_state()
+    pillar_avgs: List[Tuple[str, float]] = []
+    recent_cal = [r for r in enriched_reviews[:10] if isinstance(r.get("rubric"), dict) and isinstance(r["rubric"].get("pillars"), dict)]
+    for pk in ("positioning", "shields_reloads", "aim_peeks", "game_sense"):
+        vals = [float(r["rubric"]["pillars"][pk]) for r in recent_cal if isinstance(r["rubric"]["pillars"].get(pk), (int, float))]
+        if vals:
+            pillar_avgs.append((pk, sum(vals) / len(vals)))
+    pillar_avgs.sort(key=lambda x: x[1])
+
+    mode = cfg["mode"]
+    if mode == "custom" and cfg["customCue"]:
+        drill = {
+            "id": f"custom:{cfg['customCue'][:40].lower()}",
+            "mode": "custom",
+            "pillar": "custom",
+            "label": "Custom Drill",
+            "cue": cfg["customCue"],
+        }
+    elif mode == "preset" and cfg["pillar"] in DRILL_PRESETS:
+        p = DRILL_PRESETS[cfg["pillar"]]
+        drill = {"id": f"preset:{p['pillar']}", "mode": "preset", **p}
+    else:
+        chosen_pillar = pillar_avgs[0][0] if pillar_avgs else "positioning"
+        p = DRILL_PRESETS[chosen_pillar]
+        drill = {"id": f"preset:{p['pillar']}", "mode": "auto", **p}
+
+    # Suggest next weakest pillar for graduation rotation
+    next_pillar = next((pk for pk, _ in pillar_avgs if pk != drill["pillar"]), "shields_reloads" if drill["pillar"] == "positioning" else "positioning")
+    drill["nextPillar"] = next_pillar
+    drill["nextPillarLabel"] = DRILL_PRESETS[next_pillar]["label"]
+
+    # Compute drill pass rate across recent clips evaluated against this drill (or same pillar)
+    applicable = 0
+    passed = 0
+    for r in enriched_reviews[:15]:
+        de = r.get("drillEval") or (r.get("rubric") or {}).get("drill")
+        if not isinstance(de, dict):
+            continue
+        same_drill = (de.get("drillId") == drill["id"]) or (de.get("pillar") and de.get("pillar") == drill["pillar"])
+        if not same_drill:
+            continue
+        status = de.get("status")
+        if status in ("passed", "missed"):
+            applicable += 1
+            if status == "passed":
+                passed += 1
+        if applicable >= 5:
+            break
+
+    pass_rate = round(100.0 * passed / applicable, 0) if applicable > 0 else None
+    drill["applicableCount"] = applicable
+    drill["passedCount"] = passed
+    drill["passRatePct"] = int(pass_rate) if pass_rate is not None else None
+    drill["readyToGraduate"] = bool(applicable >= 5 and passed >= 4)
+    return drill
+
+
 def enrich_review(review: Dict[str, Any]) -> Dict[str, Any]:
     out = dict(review)
     if not out.get("game"):
         out["game"] = detect_game_name(str(out.get("fileName") or ""), str(out.get("title") or ""))
+    if not out.get("recordedAt"):
+        out["recordedAt"] = extract_recorded_at(
+            str(out.get("fileName") or ""),
+            str(out.get("videoPath") or ""),
+            str(out.get("createdAt") or ""),
+        )
     out["gradeScore"] = grade_to_score(out.get("grade"))
+    rubric = out.get("rubric")
+    if isinstance(rubric, dict) and rubric.get("overall") is not None:
+        out["calibratedScore"] = round(float(rubric["overall"]), 1)
+        out["isCalibrated"] = True
+        if rubric.get("outcome") and not out.get("outcome"):
+            out["outcome"] = rubric["outcome"]
+        if rubric.get("fightContext") and not out.get("fightContext"):
+            out["fightContext"] = rubric["fightContext"]
+        if rubric.get("mistakes") and not out.get("mistakes"):
+            out["mistakes"] = rubric["mistakes"]
+        if rubric.get("drill") and not out.get("drillEval"):
+            out["drillEval"] = rubric["drill"]
+    else:
+        out["calibratedScore"] = grade_score_to_approx_100(out["gradeScore"])
+        out["isCalibrated"] = False
     return out
 
 
@@ -577,6 +914,7 @@ def run_gemini_video_review(
     thinking_level: str,
     enable_search: bool,
     progress_cb=None,
+    active_drill: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     video_block: Dict[str, Any] = {
         "type": "video",
@@ -589,6 +927,11 @@ def run_gemini_video_review(
     user_text = (
         "Review this FPS gameplay recording and return the structured JSON coaching breakdown."
     )
+    if active_drill and active_drill.get("cue"):
+        user_text += (
+            f"\nPlayer's current Active Focus Drill ({active_drill.get('label', 'Drill')}): "
+            f"{active_drill['cue']} Explicitly note in your summary or moments whether the player executed this drill or slipped on it (if applicable)."
+        )
     if focus_prompt and focus_prompt.strip():
         user_text += f"\nPlayer's specific focus / question: {focus_prompt.strip()}"
 
@@ -657,6 +1000,163 @@ def run_gemini_video_review(
         "rawText": raw_text,
         "usedAgentic": used_agentic,
         "model": interaction.get("model") or model,
+    }
+
+
+def run_calibrated_rubric_sync(
+    api_key: str,
+    video_info: Optional[Dict[str, Any]],
+    coaching_data: Dict[str, Any],
+    active_drill: Optional[Dict[str, Any]] = None,
+) -> Optional[Dict[str, Any]]:
+    """
+    Runs a single deterministic prefill pass on gemini-decision-1 (0 output tokens)
+    over the already-uploaded video URI + Gemini 4's factual observations to produce:
+      - 5 calibrated 0-100 rubric scores (Overall + 4 skill pillars)
+      - Clip outcome & fight context classification
+      - 6 fixed calibrated binary mistake probabilities
+      - Active Drill applicability & pass/miss check
+    """
+    if not api_key:
+        return None
+    input_blocks: List[Dict[str, Any]] = []
+    if video_info and video_info.get("uri"):
+        input_blocks.append({
+            "type": "video",
+            "uri": video_info["uri"],
+            "mime_type": video_info.get("mime_type") or "video/mp4",
+        })
+
+    compact_obs = {
+        "game": coaching_data.get("game") or "",
+        "summary": coaching_data.get("summary") or "",
+        "strengths": (coaching_data.get("strengths") or [])[:5],
+        "top_fixes": (coaching_data.get("topFixes") or coaching_data.get("top_fixes") or [])[:5],
+        "moments": [
+            {
+                "t": m.get("timestamp"),
+                "cat": m.get("category"),
+                "sev": m.get("severity"),
+                "headline": m.get("headline"),
+                "detail": m.get("detail"),
+            }
+            for m in (coaching_data.get("moments") or [])[:10]
+        ],
+    }
+    input_blocks.append({
+        "type": "text",
+        "text": "\nCoaching observations:\n" + json.dumps(compact_obs),
+    })
+
+    questions: Dict[str, Any] = {}
+    questions.update(FPS_RUBRIC_QUESTIONS)
+    questions.update(FPS_OUTCOME_AND_CONTEXT_QUESTIONS)
+    questions.update(FPS_MISTAKE_DETECTOR_QUESTIONS)
+    if active_drill and active_drill.get("cue"):
+        cue = active_drill["cue"]
+        questions["drill_applicable"] = {
+            "type": "noul",
+            "instructions": f"Did a situation actually occur in this clip where this coaching drill applied? Drill: {cue}",
+            "criteria": {
+                "true_description": "The relevant combat/looting/cover situation arose in this clip.",
+                "false_description": "That situation never came up in this clip.",
+            },
+        }
+        questions["drill_passed"] = {
+            "type": "noul",
+            "instructions": f"Assuming the situation arose, did the player successfully execute this coaching drill? Drill: {cue}",
+            "criteria": {
+                "true_description": "The player followed the drill cleanly during the key moments.",
+                "false_description": "The player violated or forgot the drill during a key moment.",
+            },
+        }
+
+    body = {
+        "model": "gemini-decision-1",
+        "input": input_blocks,
+        "questions": questions,
+    }
+    req = urllib.request.Request(
+        DECISIONS_URL,
+        data=json.dumps(body).encode("utf-8"),
+        headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
+        method="POST",
+    )
+    t0 = time.perf_counter()
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except Exception as exc:
+        print(f"[rubric] gemini-decision-1 scoring skipped: {exc}", file=sys.stderr, flush=True)
+        return None
+
+    answers = data.get("answers") or {}
+    if "overall" not in answers:
+        return None
+
+    raw_scores: Dict[str, float] = {}
+    scores_100: Dict[str, float] = {}
+    confidences: Dict[str, float] = {}
+    for key in FPS_RUBRIC_QUESTIONS:
+        ans = answers.get(key)
+        if isinstance(ans, dict) and isinstance(ans.get("score"), (int, float)):
+            raw_val = round(float(ans["score"]), 3)
+            raw_scores[key] = raw_val
+            scores_100[key] = rubric_raw_to_100(raw_val)
+            confidences[key] = round(float(ans.get("confidence") or 0.0), 2)
+
+    overall_100 = scores_100.get("overall")
+    if overall_100 is None:
+        return None
+
+    outcome_ans = answers.get("clip_outcome") or {}
+    context_ans = answers.get("fight_context") or {}
+    outcome = str(outcome_ans.get("choice") or "")
+    fight_context = str(context_ans.get("choice") or "")
+
+    mistakes: Dict[str, float] = {}
+    for mk in FPS_MISTAKE_DETECTOR_QUESTIONS:
+        ans = answers.get(mk)
+        if isinstance(ans, dict) and isinstance(ans.get("noul"), (int, float)):
+            mistakes[mk] = round(float(ans["noul"]), 2)
+
+    drill_eval = None
+    if active_drill and active_drill.get("cue") and "drill_applicable" in answers and "drill_passed" in answers:
+        p_app = float((answers.get("drill_applicable") or {}).get("noul") or 0.0)
+        p_pass = float((answers.get("drill_passed") or {}).get("noul") or 0.0)
+        if p_app < 0.55:
+            d_status = "na"
+        elif p_pass >= 0.58:
+            d_status = "passed"
+        else:
+            d_status = "missed"
+        drill_eval = {
+            "drillId": active_drill.get("id", ""),
+            "pillar": active_drill.get("pillar", ""),
+            "label": active_drill.get("label", "Active Drill"),
+            "cue": active_drill.get("cue", ""),
+            "applicableProb": round(p_app, 2),
+            "passedProb": round(p_pass, 2),
+            "status": d_status,
+        }
+
+    return {
+        "model": "gemini-decision-1",
+        "overall": overall_100,
+        "grade": score100_to_grade(overall_100),
+        "pillars": {
+            "positioning": scores_100.get("positioning"),
+            "aim_peeks": scores_100.get("aim_peeks"),
+            "shields_reloads": scores_100.get("shields_reloads"),
+            "game_sense": scores_100.get("game_sense"),
+        },
+        "outcome": outcome,
+        "fightContext": fight_context,
+        "mistakes": mistakes,
+        "drill": drill_eval,
+        "raw": raw_scores,
+        "confidences": confidences,
+        "latencyMs": round((time.perf_counter() - t0) * 1000.0, 1),
     }
 
 
@@ -827,10 +1327,27 @@ def post_review_to_discord_sync(
     webhook_url = m.group(0)
 
     parts: List[str] = []
+    rubric = review.get("rubric") if isinstance(review.get("rubric"), dict) else None
+    cal_str = f" (`{rubric['overall']:.1f}/100` calibrated)" if (rubric and rubric.get("overall") is not None) else ""
     if player_name:
-        parts.append(f"**Player:** {player_name} · **Grade:** `{review.get('grade', '—')}`")
+        parts.append(f"**Player:** {player_name} · **Grade:** `{review.get('grade', '—')}`{cal_str}")
     else:
-        parts.append(f"**Grade:** `{review.get('grade', '—')}`")
+        parts.append(f"**Grade:** `{review.get('grade', '—')}`{cal_str}")
+
+    if rubric and isinstance(rubric.get("pillars"), dict):
+        p = rubric["pillars"]
+        p_bits = []
+        for lbl, k in (("Cover", "positioning"), ("Aim", "aim_peeks"), ("Shields", "shields_reloads"), ("Awareness", "game_sense")):
+            if p.get(k) is not None:
+                p_bits.append(f"{lbl} `{round(float(p[k]))}`")
+        if p_bits:
+            parts.append("**Rubric Pillars:** " + " · ".join(p_bits))
+
+    de = review.get("drillEval") or (rubric.get("drill") if rubric else None)
+    if isinstance(de, dict) and de.get("status"):
+        st = de["status"]
+        badge = "✅ PASSED" if st == "passed" else ("❌ MISSED" if st == "missed" else "➖ N/A")
+        parts.append(f"**🎯 Active Drill ({de.get('label', 'Focus')}):** {badge}")
 
     if review.get("summary"):
         parts.append(review["summary"])
@@ -847,11 +1364,12 @@ def post_review_to_discord_sync(
             lines.append(f"{icon} **`{mom.get('timestamp', '00:00')}` {mom.get('headline', '')}** — {mom.get('detail', '')}")
         parts.append("**Key Timestamps:**\n" + "\n".join(lines))
 
+    footer_model = f"{review.get('model', 'Gemini 4')} + gemini-decision-1" if rubric else review.get("model", "Gemini 4")
     embed: Dict[str, Any] = {
         "title": f"🎯 {review.get('title', 'FPS VOD Review')}"[:256],
         "description": "\n\n".join(parts)[:4000],
         "color": 0xC8FF00,  # Acid-lime accent
-        "footer": {"text": f"FPS AI Coach · {review.get('model', 'Gemini 4')}"},
+        "footer": {"text": f"FPS AI Coach · {footer_model}"},
     }
     payload: Dict[str, Any] = {
         "username": "FPS AI Coach",
@@ -974,6 +1492,7 @@ def start_analysis_job(
                 progress_cb=lambda msg: set_job(job_id, stage=msg),
             )
 
+            active_drill = get_active_drill([enrich_review(r) for r in load_reviews()])
             set_job(job_id, stage="Running Gemini 4 Agentic Video analysis…")
             gem = run_gemini_video_review(
                 api_key=api_key,
@@ -984,9 +1503,23 @@ def start_analysis_job(
                 thinking_level=thinking_level,
                 enable_search=enable_search,
                 progress_cb=lambda msg: set_job(job_id, stage=msg),
+                active_drill=active_drill,
             )
 
             parsed = parse_coach_json(gem["rawText"], Path(original_name).stem)
+            detected_game = detect_game_name(original_name, parsed.get("title", ""))
+
+            # Calibrated 5-pillar rubric + outcome/context + mistake detectors + Active Drill pass
+            set_job(job_id, stage="Calibrating rubric, mistakes & drill (gemini-decision-1)…")
+            rubric = run_calibrated_rubric_sync(
+                api_key=api_key,
+                video_info=video_info,
+                coaching_data={**parsed, "game": detected_game},
+                active_drill=active_drill,
+            )
+            raw_llm_grade = parsed.get("grade")
+            if rubric:
+                parsed["grade"] = rubric["grade"]
 
             # Extract crisp keyframes for up to 5 key moments using ffmpeg
             set_job(job_id, stage="Extracting keyframes at coaching timestamps…")
@@ -1001,11 +1534,13 @@ def start_analysis_job(
                     mom["frameFile"] = frame_name
                     extracted += 1
 
+            now_str = time.strftime("%Y-%m-%d %H:%M")
             review = {
                 "id": review_id,
-                "createdAt": time.strftime("%Y-%m-%d %H:%M"),
+                "createdAt": now_str,
+                "recordedAt": extract_recorded_at(original_name, str(video_path), now_str),
                 "fileName": original_name,
-                "game": detect_game_name(original_name, parsed.get("title", "")),
+                "game": detected_game,
                 "videoPath": str(video_path),
                 "durationSeconds": round(duration, 1),
                 "sizeMb": size_mb,
@@ -1015,6 +1550,13 @@ def start_analysis_job(
                 "processingMode": processing_mode,
                 "usedAgentic": gem["usedAgentic"],
                 "interactionId": gem["interactionId"],
+                "rawLlmGrade": raw_llm_grade,
+                "rubric": rubric,
+                "calibratedScore": rubric["overall"] if rubric else None,
+                "outcome": rubric.get("outcome") if rubric else "",
+                "fightContext": rubric.get("fightContext") if rubric else "",
+                "mistakes": rubric.get("mistakes") if rubric else {},
+                "drillEval": rubric.get("drill") if rubric else None,
                 "followUps": [],
                 **parsed,
             }
@@ -1471,11 +2013,32 @@ class MarathonCoachServer:
 
         if path == "/api/reviews" and method == "GET":
             enriched = [enrich_review(r) for r in load_reviews()]
+            enriched.sort(key=lambda r: str(r.get("recordedAt") or r.get("createdAt") or ""), reverse=True)
             games = sorted({str(r.get("game") or "Other FPS") for r in enriched})
+            active_drill = get_active_drill(enriched)
             return json_response(
                 200,
-                {"reviews": enriched, "habits": compute_habit_summary(), "games": games},
+                {
+                    "reviews": enriched,
+                    "habits": compute_habit_summary(),
+                    "games": games,
+                    "activeDrill": active_drill,
+                    "drillPresets": list(DRILL_PRESETS.values()),
+                },
             )
+
+        if path == "/api/drill" and method == "POST":
+            try:
+                payload = json.loads(body.decode("utf-8") or "{}")
+            except json.JSONDecodeError:
+                return json_response(400, {"ok": False, "error": "Invalid JSON"})
+            mode = str(payload.get("mode") or "auto")
+            pillar = str(payload.get("pillar") or "")
+            custom_cue = str(payload.get("customCue") or "")
+            save_drill_state(mode=mode, pillar=pillar, custom_cue=custom_cue)
+            enriched = [enrich_review(r) for r in load_reviews()]
+            enriched.sort(key=lambda r: str(r.get("recordedAt") or r.get("createdAt") or ""), reverse=True)
+            return json_response(200, {"ok": True, "activeDrill": get_active_drill(enriched)})
 
         if path == "/api/coach-briefing" and method == "POST":
             try:
