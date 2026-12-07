@@ -877,3 +877,21 @@ html[data-theme="fieldguide"] .modal-card {
   border-color: #d8ccb5;
   color: #261e16;
 }
+html[data-theme="fieldguide"] .pill-warn,
+html[data-theme="fieldguide"] .banner {
+  color: #92400e;
+  background: #fef3c7;
+  border-color: #f59e0b;
+}
+html[data-theme="fieldguide"] .ptt-btn {
+  background: linear-gradient(180deg, #a63720, #7c2614);
+  border-color: #8c2d19;
+  color: #ffffff;
+}
+html[data-theme="fieldguide"] .source-link,
+html[data-theme="fieldguide"] .msg-meta a {
+  color: #8c2d19;
+}
+html[data-theme="fieldguide"] .transcript-empty {
+  color: #5b4b39;
+}

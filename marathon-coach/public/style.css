@@ -1311,19 +1311,23 @@ html[data-theme="cockpit"] {
   --panel-2: #f5f3ee;
   --border: #d2cdc2;
   --text: #181a1f;
-  --muted: #5c606a;
+  --muted: #525660;
   --lime: #ff5500;
   --lime-dim: rgba(255, 85, 0, 0.12);
-  --cyan: #0284c7;
+  --cyan: #0369a1;
   --red: #dc2626;
-  --amber: #d97706;
-  --green: #059669;
+  --amber: #b45309;
+  --green: #047857;
   --radius: 12px;
 }
 html[data-theme="cockpit"] body {
   background-color: #ece9e2;
   background-image: radial-gradient(rgba(24, 26, 31, 0.13) 1px, transparent 1px);
   background-size: 16px 16px;
+}
+html[data-theme="cockpit"] .trends-hero {
+  background: #ffffff;
+  border-color: #d2cdc2;
 }
 html[data-theme="cockpit"] .topbar,
 html[data-theme="cockpit"] .panel,
@@ -1358,13 +1362,36 @@ html[data-theme="cockpit"] .btn-ghost {
   color: #181a1f;
   border-color: #d2cdc2;
 }
+/* High-contrast status & trend badges on light surfaces */
+html[data-theme="cockpit"] .trend-steady,
+html[data-theme="editorial"] .trend-steady,
+html[data-theme="cockpit"] .pill-warn,
+html[data-theme="editorial"] .pill-warn,
+html[data-theme="cockpit"] .outcome-neutral,
+html[data-theme="editorial"] .outcome-neutral {
+  color: #92400e;
+  background: #fef3c7;
+  border-color: #f59e0b;
+}
+html[data-theme="cockpit"] .trend-up,
+html[data-theme="editorial"] .trend-up {
+  color: #065f46;
+  background: #d1fae5;
+  border-color: #10b981;
+}
+html[data-theme="cockpit"] .trend-down,
+html[data-theme="editorial"] .trend-down {
+  color: #991b1b;
+  background: #fee2e2;
+  border-color: #ef4444;
+}
 /* Anodized Dark OLED Instrument Screen for the Grade Trend Chart */
 html[data-theme="cockpit"] .chart-card {
   background: #16181d;
   border: 2px solid #2a2d35;
   color: #f5f5f2;
 }
-html[data-theme="cockpit"] .chart-card .kpi-box,
+html[data-theme="cockpit"] .chart-card .kpi,
 html[data-theme="cockpit"] .chart-card .chart-stage,
 html[data-theme="cockpit"] .chart-card .metric-pill {
   background: #1e2128;
@@ -1374,6 +1401,9 @@ html[data-theme="cockpit"] .chart-card .metric-pill {
 html[data-theme="cockpit"] .chart-card .kpi-label,
 html[data-theme="cockpit"] .chart-card .chart-footnote {
   color: #9ca3af;
+}
+html[data-theme="cockpit"] .chart-card .kpi-val {
+  color: #f8fafc;
 }
 html[data-theme="cockpit"] .chart-card .metric-pill.active {
   background: #ff5500;
@@ -1385,10 +1415,20 @@ html[data-theme="cockpit"] .focus-callout {
   border-color: rgba(255, 85, 0, 0.35);
   border-left: 3px solid #ff5500;
 }
+html[data-theme="cockpit"] .drill-progress-row,
+html[data-theme="editorial"] .drill-progress-row {
+  color: #334155;
+}
+html[data-theme="cockpit"] .older-runs summary,
+html[data-theme="editorial"] .older-runs summary {
+  background: var(--panel-2);
+  color: var(--text);
+  border-color: var(--border);
+}
 html[data-theme="cockpit"] .habit-chip,
 html[data-theme="cockpit"] .tag,
 html[data-theme="cockpit"] .pill,
-html[data-theme="cockpit"] .game-pill,
+html[data-theme="cockpit"] .filter-pill,
 html[data-theme="cockpit"] .mbar-track,
 html[data-theme="cockpit"] .drill-bar-track,
 html[data-theme="cockpit"] .coach-chat-title code {
@@ -1396,7 +1436,7 @@ html[data-theme="cockpit"] .coach-chat-title code {
   border-color: #d2cdc2;
   color: #181a1f;
 }
-html[data-theme="cockpit"] .game-pill.active {
+html[data-theme="cockpit"] .filter-pill.active {
   background: #181a1f;
   border-color: #181a1f;
   color: #ffffff;
@@ -1427,17 +1467,21 @@ html[data-theme="editorial"] {
   --panel-2: #f8fafc;
   --border: #e2e8f0;
   --text: #0f172a;
-  --muted: #64748b;
+  --muted: #475569;
   --lime: #2563eb;
   --lime-dim: rgba(37, 99, 235, 0.1);
-  --cyan: #0284c7;
+  --cyan: #0369a1;
   --red: #dc2626;
-  --amber: #d97706;
-  --green: #059669;
+  --amber: #b45309;
+  --green: #047857;
   --radius: 10px;
 }
 html[data-theme="editorial"] body {
   background: #f8fafc;
+}
+html[data-theme="editorial"] .trends-hero {
+  background: #ffffff;
+  border-color: #e2e8f0;
 }
 html[data-theme="editorial"] .topbar,
 html[data-theme="editorial"] .panel,
@@ -1467,12 +1511,25 @@ html[data-theme="editorial"] .btn-ghost {
   border-color: #cbd5e1;
 }
 html[data-theme="editorial"] .chart-stage,
-html[data-theme="editorial"] .kpi-box {
-  background: #ffffff;
+html[data-theme="editorial"] .kpi {
+  background: #f8fafc;
   border-color: #e2e8f0;
+  color: #0f172a;
+}
+html[data-theme="editorial"] .kpi-val {
+  color: #0f172a;
+}
+html[data-theme="editorial"] .metric-pill {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+  color: #334155;
+}
+html[data-theme="editorial"] .metric-pill:hover {
+  background: #e2e8f0;
+  color: #0f172a;
 }
 html[data-theme="editorial"] .metric-pill.active,
-html[data-theme="editorial"] .game-pill.active {
+html[data-theme="editorial"] .filter-pill.active {
   background: #2563eb;
   border-color: #2563eb;
   color: #ffffff;
@@ -1485,12 +1542,12 @@ html[data-theme="editorial"] .focus-callout {
 html[data-theme="editorial"] .habit-chip,
 html[data-theme="editorial"] .tag,
 html[data-theme="editorial"] .pill,
-html[data-theme="editorial"] .game-pill,
+html[data-theme="editorial"] .filter-pill,
 html[data-theme="editorial"] .mbar-track,
 html[data-theme="editorial"] .drill-bar-track,
 html[data-theme="editorial"] .coach-chat-title code {
   background: #f1f5f9;
-  border-color: #e2e8f0;
+  border-color: #cbd5e1;
   color: #0f172a;
 }
 html[data-theme="editorial"] .moment-detail,

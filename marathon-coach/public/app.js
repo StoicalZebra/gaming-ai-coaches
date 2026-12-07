@@ -286,11 +286,12 @@ function score100ToGrade(s) {
 }
 
 function score100Color(score) {
-  if (score === null || score === undefined) return '#8b9bb4';
-  if (score >= 88) return '#34d399'; // A range
-  if (score >= 76) return '#c8ff00'; // B range
-  if (score >= 63) return '#fbbf24'; // C range
-  return '#fb7185';                  // D/F range
+  const isLight = (document.documentElement.dataset.theme || 'editorial') === 'editorial';
+  if (score === null || score === undefined) return isLight ? '#64748b' : '#8b9bb4';
+  if (score >= 88) return isLight ? '#047857' : '#34d399'; // A range
+  if (score >= 76) return isLight ? '#1d4ed8' : '#c8ff00'; // B range
+  if (score >= 63) return isLight ? '#b45309' : '#fbbf24'; // C range
+  return isLight ? '#dc2626' : '#fb7185';                  // D/F range
 }
 
 function getReviewScore100(r) {
@@ -678,7 +679,13 @@ function renderGradeChart(scored) {
     { label: 'D 56', score: 56 },
   ];
 
-  const theme = document.documentElement.dataset.theme || 'cockpit';
+  const theme = document.documentElement.dataset.theme || 'editorial';
+  const metricLbl = METRIC_LABELS[state.chartMetric] || 'Overall Score';
+  if (el.chartFootnoteLeft) {
+    const lineLabel = theme === 'cockpit' ? 'Solid orange' : theme === 'editorial' ? 'Solid blue' : 'Solid lime';
+    const trendLabel = theme === 'editorial' ? 'Dashed green' : 'Dashed blue';
+    el.chartFootnoteLeft.textContent = `${lineLabel}: ${metricLbl} (0–100 calibrated) · ${trendLabel}: trend slope`;
+  }
   const chartPalette =
     theme === 'cockpit'
       ? { line: '#ff5500', area: '#ff5500', trend: '#38bdf8', grid: '#2a2e38', axis: '#9ca3af', dotStroke: '#16181d' }
@@ -1694,10 +1701,10 @@ setInterval(() => {
   }
 }, 10000);
 
-// Theme Switcher (Pilot Cockpit / Editorial Light / Classic Dark)
+// Theme Switcher (Editorial Light / Pilot Cockpit / Classic Dark)
 function applyFpsTheme(themeName) {
-  const valid = ['cockpit', 'editorial', 'dark'];
-  const chosen = valid.includes(themeName) ? themeName : 'cockpit';
+  const valid = ['editorial', 'cockpit', 'dark'];
+  const chosen = valid.includes(themeName) ? themeName : 'editorial';
   document.documentElement.dataset.theme = chosen;
   localStorage.setItem('fps_theme', chosen);
   document.querySelectorAll('#theme-switcher .theme-btn').forEach((btn) => {
@@ -1711,7 +1718,7 @@ function applyFpsTheme(themeName) {
 document.querySelectorAll('#theme-switcher .theme-btn').forEach((btn) => {
   btn.addEventListener('click', () => applyFpsTheme(btn.dataset.theme));
 });
-applyFpsTheme(localStorage.getItem('fps_theme') || 'cockpit');
+applyFpsTheme(localStorage.getItem('fps_theme') || 'editorial');
 
 // Boot
 await loadConfig();
